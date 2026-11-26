@@ -1,9 +1,10 @@
 {
   "input_video": "../data/GoPro Hero 6.MP4",
   "imu_json": "../data/gopro6_imu_reference.json",
-  "render_mode": "video",
+  "render_mode": "display",
+  "profile_stabilization": true,
   "output_video": "../output/gopro6_online_1080p_24mbps.mp4",
-  "frame_limit": 0,
+  "frame_limit": 90,
   "fps": 30,
   "imu_hz": 200,
   "delay_ms": 100,

@@ -23,6 +23,7 @@ add_library(stabilizer
     src/mapping/gyroflow_map.cpp
     src/sampling/lanczos4.cpp
     src/pipeline/online_stabilizer.cpp
+    src/pipeline/timing.cpp
 )
 target_include_directories(stabilizer PUBLIC include ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(stabilizer PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json ${OpenCV_LIBS} vqf)

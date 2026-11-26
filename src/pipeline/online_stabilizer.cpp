@@ -17,15 +17,24 @@ double weight(double dt_ms, double tau_seconds) {
 OnlineStabilizer::OnlineStabilizer(const Config &config) : config_(config), filter_(1 / config.imu_hz) {
 }
 
-void OnlineStabilizer::update(const ImuSample &sample) {
-    const auto gyro = (sample.gyro_rad_s - config_.gyro_bias_rad_s).eval();
+Eigen::Quaterniond estimate_rotation(VQF &filter, const ImuSample &sample, const Config &config) {
+    const auto gyro = (sample.gyro_rad_s - config.gyro_bias_rad_s).eval();
     double gyr[] = {gyro.x(), -gyro.y(), -gyro.z()};
     double acc[] = {sample.accel.x(), -sample.accel.y(), -sample.accel.z()};
     double quat[4];
-    filter_.update(gyr, acc);
-    filter_.getQuat6D(quat);
+    filter.update(gyr, acc);
+    filter.getQuat6D(quat);
 
-    auto q = Eigen::Quaterniond(quat[0], quat[1], -quat[2], -quat[3]).normalized();
+    return Eigen::Quaterniond(quat[0], quat[1], -quat[2], -quat[3]).normalized();
+}
+
+void OnlineStabilizer::update(const ImuSample &sample, StageTimes *times) {
+    Eigen::Quaterniond q;
+    {
+        StageTimer timer(times, Stage::Fusion);
+        q = estimate_rotation(filter_, sample, config_);
+    }
+    StageTimer timer(times, Stage::Smoothing);
     auto smooth = q;
     if (!smoothed_.empty() && config_.smoothing_seconds > 0) {
         const auto &prev = smoothed_.back();
@@ -35,7 +44,8 @@ void OnlineStabilizer::update(const ImuSample &sample) {
     smoothed_.push_back({sample.time_ms, smooth});
 }
 
-Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReader &reader) {
+Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReader &reader, StageTimes *times) {
+    const auto start = times ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const double cutoff = motion_time(config_, video_ms + config_.delay_ms);
     const double earliest = motion_time(config_, video_ms - config_.readout_ms / 2);
     const double center = motion_time(config_, video_ms);
@@ -50,7 +60,7 @@ Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReade
     smoothed_.erase(smoothed_.begin(), smoothed_.begin() + discard);
 
     while (auto sample = reader.read_through(cutoff)) {
-        update(*sample);
+        update(*sample, times);
         // A large input seek must not retain every sample between the two frames.
         if (poses_.size() >= 2 && poses_[poses_.size() - 2].time_ms < earliest &&
             sample->time_ms < earliest) {
@@ -58,6 +68,13 @@ Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReade
             smoothed_.erase(smoothed_.begin(), smoothed_.end() - 1);
         }
     }
+    if (times) {
+        // VQF and forward smoothing run inside the read loop. Attribute only the remainder to input.
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        (*times)[Stage::Imu] += std::chrono::duration<double, std::milli>(elapsed).count()
+                                - (*times)[Stage::Fusion] - (*times)[Stage::Smoothing];
+    }
+    StageTimer smoothing(times, Stage::Smoothing);
     if (poses_.empty())
         return Eigen::Quaterniond::Identity();
 
