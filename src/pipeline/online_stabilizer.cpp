@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "pipeline/online_stabilizer.hpp"
+#include "synchronization/time_offset.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace eis {
+
+namespace {
+
+double weight(double dt_ms, double tau_seconds) {
+    return -std::expm1(-dt_ms / (1000 * tau_seconds));
+}
+
+} // namespace
+
+OnlineStabilizer::OnlineStabilizer(const Config &config) : config_(config), filter_(1 / config.imu_hz) {
+}
+
+void OnlineStabilizer::update(const ImuSample &sample) {
+    const auto gyro = (sample.gyro_rad_s - config_.gyro_bias_rad_s).eval();
+    double gyr[] = {gyro.x(), -gyro.y(), -gyro.z()};
+    double acc[] = {sample.accel.x(), -sample.accel.y(), -sample.accel.z()};
+    double quat[4];
+    filter_.update(gyr, acc);
+    filter_.getQuat6D(quat);
+
+    auto q = Eigen::Quaterniond(quat[0], quat[1], -quat[2], -quat[3]).normalized();
+    auto smooth = q;
+    if (!smoothed_.empty() && config_.smoothing_seconds > 0) {
+        const auto &prev = smoothed_.back();
+        smooth = slerp(prev.rotation, q, weight(sample.time_ms - prev.time_ms, config_.smoothing_seconds));
+    }
+    poses_.push_back({sample.time_ms, q});
+    smoothed_.push_back({sample.time_ms, smooth});
+}
+
+Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReader &reader) {
+    const double cutoff = motion_time(config_, video_ms + config_.delay_ms);
+    const double earliest = motion_time(config_, video_ms - config_.readout_ms / 2);
+    const double center = motion_time(config_, video_ms);
+
+    // Keep one predecessor for rolling-shutter interpolation and for the forward filter state.
+    auto first = std::lower_bound(poses_.begin(), poses_.end(), earliest,
+                                  [](const Pose &pose, double time) { return pose.time_ms < time; });
+    if (first != poses_.begin())
+        --first;
+    auto discard = first - poses_.begin();
+    poses_.erase(poses_.begin(), first);
+    smoothed_.erase(smoothed_.begin(), smoothed_.begin() + discard);
+
+    while (auto sample = reader.read_through(cutoff)) {
+        update(*sample);
+        // A large input seek must not retain every sample between the two frames.
+        if (poses_.size() >= 2 && poses_[poses_.size() - 2].time_ms < earliest &&
+            sample->time_ms < earliest) {
+            poses_.erase(poses_.begin(), poses_.end() - 1);
+            smoothed_.erase(smoothed_.begin(), smoothed_.end() - 1);
+        }
+    }
+    if (poses_.empty())
+        return Eigen::Quaterniond::Identity();
+
+    if (config_.smoothing_seconds == 0)
+        return orientation_at(poses_, center);
+
+    auto target = orientation_at(smoothed_, center);
+    if (center >= smoothed_.back().time_ms)
+        return target;
+
+    // Run the backward filter only over the future samples admitted for this frame.
+    auto next = smoothed_.back();
+    for (size_t i = smoothed_.size() - 1; i > 0 && smoothed_[i - 1].time_ms > center; --i) {
+        const auto &p = smoothed_[i - 1];
+        double alpha = weight(next.time_ms - p.time_ms, config_.smoothing_seconds);
+        next.rotation = slerp(next.rotation, p.rotation, alpha);
+        next.time_ms = p.time_ms;
+    }
+    return slerp(next.rotation, target, weight(next.time_ms - center, config_.smoothing_seconds));
+}
+
+} // namespace eis

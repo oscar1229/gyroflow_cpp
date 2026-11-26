@@ -1,0 +1,43 @@
+{
+  "input_video": "../data/GoPro Hero 6.MP4",
+  "imu_json": "../data/gopro6_imu_reference.json",
+  "output_video": "../output/gopro6_online_1080p_24mbps.mp4",
+  "frame_limit": 0,
+  "fps": 30,
+  "imu_hz": 200,
+  "delay_ms": 100,
+  "smoothing_seconds": 0.15,
+  "optical_correction": false,
+  "zoom": 1.3,
+  "lens_model": "opencv_fisheye",
+  "input_width": 2704,
+  "input_height": 2028,
+  "output_width": 1920,
+  "output_height": 1080,
+  "fx": 1186.5406922791753,
+  "fy": 1186.4700338586501,
+  "cx": 1352,
+  "cy": 1014,
+  "distortion": [
+    0.04440465777694087,
+    0.01946789951179939,
+    -0.004476697539343917,
+    -0.002042912877740792
+  ],
+  "field_limit": 1.7237521127830473,
+  "gyro_axes": "camera_right_down_forward",
+  "gyro_units": "rad/s",
+  "gyro_bias_rad_s": [0, 0, 0],
+  "readout_direction": "top_to_bottom",
+  "readout_ms": 11.1111,
+  "offsets": [
+    [-1000, 49.300638988852775],
+    [2863.659, 49.22817504320038],
+    [11067.15, 49.074316401435176],
+    [18948.231, 49.630676146075736],
+    [25462.353, 49.9227219632015],
+    [30367.85, 50.342975633281284],
+    [36000, 50.82548162537048]
+  ],
+  "bitrate_mbps": 24
+}
