@@ -41,12 +41,14 @@ int main(int argc, char **argv) {
 
         json["input_video"] = (base / "absolute.mp4").string();
         json.erase("render_mode");
+        json.erase("profile_stabilization");
         json.erase("frame_limit");
         json.erase("optical_correction");
         write();
         run = eis::load_run_config(scratch);
         check(run.input_video == base / "absolute.mp4", "Absolute path changed");
         check(run.render_mode == eis::RenderMode::Video, "Missing render_mode must save video");
+        check(!run.profile_stabilization, "Profiling should be opt-in for existing configs");
         check(run.frame_limit == 0, "Absent frame limit must mean the whole video");
         check(!run.processing.optical_correction, "Absent optical_correction must default to off");
 
@@ -65,9 +67,11 @@ int main(int argc, char **argv) {
             check(rejected, "Accepted invalid run config");
         };
         json["render_mode"] = "display";
+        json["profile_stabilization"] = true;
         json.erase("output_video");
         write();
         run = eis::load_run_config(scratch);
+        check(run.profile_stabilization, "Profiling flag was ignored");
         check(run.render_mode == eis::RenderMode::Display && run.output_video.empty(),
               "Display must work without an output path");
         json["render_mode"] = "unknown";

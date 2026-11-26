@@ -64,6 +64,10 @@ struct VulkanDisplay::Impl {
     vk::UniqueDescriptorSetLayout set_layout;
     vk::UniquePipelineLayout layout;
     vk::UniquePipeline pipeline;
+    vk::UniquePipeline conversion;
+    vk::UniqueQueryPool timestamps;
+    uint32_t timestamp_bits = 0;
+    double timestamp_ns = 0;
     vk::UniqueDescriptorPool descriptors;
     vk::DescriptorSet set;
     vk::UniqueCommandPool commands;
@@ -73,19 +77,20 @@ struct VulkanDisplay::Impl {
     vk::UniqueSwapchainKHR swapchain;
     std::vector<vk::Image> images;
     std::vector<vk::UniqueSemaphore> rendered;
-    Buffer source, rotations, pixels;
+    Buffer source, rotations, pixels, sampled_yuv;
     uint8_t *source_bytes = nullptr;
     float *row_data = nullptr;
     FrameParams params{};
     std::optional<Clock::time_point> start;
     bool open = true, rebuild = true;
 
-    void init(const Config &c);
+    void init(const Config &c, bool profile);
     void select_device();
     Buffer buffer(vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags flags);
     bool prepare_swapchain();
     bool events();
-    bool draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double pts_ms);
+    bool draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double pts_ms,
+              std::optional<double> &remap_ms);
     void record(uint32_t index);
 
     ~Impl() {
@@ -148,7 +153,7 @@ Buffer VulkanDisplay::Impl::buffer(vk::DeviceSize size, vk::BufferUsageFlags usa
     throw std::runtime_error("No suitable Vulkan memory for video buffers");
 }
 
-void VulkanDisplay::Impl::init(const Config &c) {
+void VulkanDisplay::Impl::init(const Config &c, bool profile) {
     window.reset(SDL_CreateWindow("Gyroflow - Vulkan", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                   c.output_width, c.output_height,
                                   SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI));
@@ -178,7 +183,7 @@ void VulkanDisplay::Impl::init(const Config &c) {
 
     auto compute = vk::ShaderStageFlagBits::eCompute;
     auto storage = vk::DescriptorType::eStorageBuffer;
-    std::array<vk::DescriptorSetLayoutBinding, 3> bindings;
+    std::array<vk::DescriptorSetLayoutBinding, 4> bindings;
     for (uint32_t i = 0; i < bindings.size(); ++i)
         bindings[i] = vk::DescriptorSetLayoutBinding(i, storage, 1, compute);
     set_layout = device->createDescriptorSetLayoutUnique({{}, bindings});
@@ -186,7 +191,20 @@ void VulkanDisplay::Impl::init(const Config &c) {
     layout = device->createPipelineLayoutUnique({{}, *set_layout, constants});
     auto shader = device->createShaderModuleUnique({{}, sizeof(remap_spv), remap_spv});
     vk::PipelineShaderStageCreateInfo stage({}, compute, *shader, "main");
-    pipeline = device->createComputePipelineUnique({}, {{}, stage, *layout}).value;
+    timestamp_bits = gpu.getQueueFamilyProperties()[family].timestampValidBits;
+    timestamp_ns = gpu.getProperties().limits.timestampPeriod;
+    if (profile && timestamp_bits) {
+        timestamps = device->createQueryPoolUnique({{}, vk::QueryType::eTimestamp, 2});
+        vk::SpecializationMapEntry entry(0, 0, sizeof(int));
+        int pass = 1;
+        vk::SpecializationInfo specialization(1, &entry, sizeof(pass), &pass);
+        stage.pSpecializationInfo = &specialization;
+        pipeline = device->createComputePipelineUnique({}, {{}, stage, *layout}).value;
+        pass = 2;
+        conversion = device->createComputePipelineUnique({}, {{}, stage, *layout}).value;
+    } else {
+        pipeline = device->createComputePipelineUnique({}, {{}, stage, *layout}).value;
+    }
     vk::DescriptorPoolSize pool_size(storage, bindings.size());
     descriptors = device->createDescriptorPoolUnique({{}, 1, pool_size});
     set = device->allocateDescriptorSets({*descriptors, *set_layout}).front();
@@ -265,7 +283,13 @@ bool VulkanDisplay::Impl::prepare_swapchain() {
     pixels.handle.reset();
     pixels = buffer(size_t(extent.width) * extent.height * 4, Usage::eStorageBuffer | Usage::eTransferSrc,
                     Memory::eDeviceLocal);
-    std::array<vk::Buffer, 3> buffers{*source.handle, *rotations.handle, *pixels.handle};
+    if (timestamps) {
+        sampled_yuv.handle.reset();
+        sampled_yuv = buffer(size_t(extent.width) * extent.height * 4 * sizeof(float),
+                             Usage::eStorageBuffer, Memory::eDeviceLocal);
+    }
+    std::array<vk::Buffer, 4> buffers{*source.handle, *rotations.handle, *pixels.handle,
+                                      timestamps ? *sampled_yuv.handle : *pixels.handle};
     for (uint32_t i = 0; i < buffers.size(); ++i) {
         vk::DescriptorBufferInfo desc(buffers[i], 0, VK_WHOLE_SIZE);
         vk::WriteDescriptorSet write(set, i, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &desc);
@@ -287,7 +311,20 @@ void VulkanDisplay::Impl::record(uint32_t index) {
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *layout, 0, set, {});
     cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(params), &params);
-    cmd.dispatch((params.surface_size[0] + 15) / 16, (params.surface_size[1] + 15) / 16, 1);
+    const uint32_t groups_x = (params.surface_size[0] + 15) / 16;
+    const uint32_t groups_y = (params.surface_size[1] + 15) / 16;
+    if (timestamps) {
+        cmd.resetQueryPool(*timestamps, 0, 2);
+        cmd.writeTimestamp(Stage::eTopOfPipe, *timestamps, 0);
+    }
+    cmd.dispatch(groups_x, groups_y, 1);
+    if (timestamps) {
+        cmd.writeTimestamp(Stage::eComputeShader, *timestamps, 1);
+        vk::MemoryBarrier sampled(Access::eShaderWrite, Access::eShaderRead);
+        cmd.pipelineBarrier(Stage::eComputeShader, Stage::eComputeShader, {}, sampled, {}, {});
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *conversion);
+        cmd.dispatch(groups_x, groups_y, 1);
+    }
 
     vk::ImageSubresourceRange range(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
     vk::ImageMemoryBarrier image({}, Access::eTransferWrite, Layout::eUndefined, Layout::eTransferDstOptimal,
@@ -304,7 +341,9 @@ void VulkanDisplay::Impl::record(uint32_t index) {
     cmd.end();
 }
 
-bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double pts_ms) {
+bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double pts_ms,
+                               std::optional<double> &remap_ms) {
+    remap_ms.reset();
     if (frame.width != params.input_size[0] || frame.height != params.input_size[1] ||
         (frame.format != AV_PIX_FMT_YUV420P && frame.format != AV_PIX_FMT_YUVJ420P) ||
         rows.empty() || rows.size() > size_t(frame.height))
@@ -374,21 +413,32 @@ bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Ma
             rebuild = true;
         else if (result != vk::Result::eSuccess)
             throw std::runtime_error("Present Vulkan image: " + vk::to_string(result));
+        if (timestamps) {
+            uint64_t ticks[2];
+            // A fence ensures this submission's reset has executed before reading the reused slots.
+            if (device->waitForFences(*fence, true, UINT64_MAX) != vk::Result::eSuccess ||
+                device->getQueryPoolResults(*timestamps, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
+                                            vk::QueryResultFlagBits::e64) != vk::Result::eSuccess)
+                throw std::runtime_error("Cannot read Vulkan stabilization timestamps");
+            const uint64_t mask = UINT64_MAX >> (64 - timestamp_bits);
+            remap_ms = double((ticks[1] - ticks[0]) & mask) * timestamp_ns / 1e6;
+        }
         return true;
     }
     return false;
 }
 
-VulkanDisplay::VulkanDisplay(const Config &config) : impl(std::make_unique<Impl>()) {
-    impl->init(config);
+VulkanDisplay::VulkanDisplay(const Config &config, bool profile) : impl(std::make_unique<Impl>()) {
+    impl->init(config, profile);
 }
 
 VulkanDisplay::~VulkanDisplay() = default;
 
 bool VulkanDisplay::is_open() { return impl->events(); }
 
-bool VulkanDisplay::present(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double pts_ms) {
-    return impl->draw(frame, rows, pts_ms);
+bool VulkanDisplay::present(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double pts_ms,
+                            std::optional<double> &remap_ms) {
+    return impl->draw(frame, rows, pts_ms, remap_ms);
 }
 
 } // namespace eis

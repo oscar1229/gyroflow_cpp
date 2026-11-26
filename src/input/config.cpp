@@ -110,6 +110,7 @@ RunConfig load_run_config(const std::filesystem::path &path) {
     };
 
     RunConfig run;
+    run.profile_stabilization = j.value("profile_stabilization", false);
     run.input_video = resolve("input_video");
     const auto mode = j.value("render_mode", std::string("video"));
     require(mode == "video" || mode == "display", "render_mode must be video or display");

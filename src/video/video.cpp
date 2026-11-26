@@ -125,11 +125,15 @@ struct VideoWriter {
             checked(code, "Read encoder packet");
     }
 
-    void write(const Config &c, const AVFrame &input, const std::vector<Pose> &poses, double t,
-               const Eigen::Quaterniond &rotation, int index) {
+    void write(const Config &c, const AVFrame &input, const std::vector<Eigen::Matrix3d> &rows,
+               int index, StageTimes *times) {
         checked(av_frame_make_writable(frame), "Prepare output buffer");
-        make_gyroflow_map(c, poses, t, rotation, mx, my);
+        {
+            StageTimer timer(times, Stage::Map);
+            make_gyroflow_map(c, rows, mx, my);
+        }
         for (int plane = 0; plane < 3; ++plane) {
+            StageTimer timer(times, Stage::Sampling);
             int div = plane ? 2 : 1;
             cv::Mat source(c.input_height / div, c.input_width / div, CV_8U, input.data[plane],
                            input.linesize[plane]);
@@ -222,7 +226,7 @@ int render_yuv(const RunConfig &run) {
         writer.emplace().open(output, c, r.decoder, rate);
     } else {
 #ifdef EIS_VULKAN_DISPLAY
-        display.emplace(c);
+        display.emplace(c, run.profile_stabilization);
 #else
         throw std::runtime_error("Display requires a build with -DEIS_VULKAN_DISPLAY=ON");
 #endif
@@ -230,6 +234,8 @@ int render_yuv(const RunConfig &run) {
 
     int frames = 0, held = 0, optical_applied = 0;
     bool closed = false;
+    StageTimes totals;
+    bool gpu_timed = false;
     const double timebase_ms = av_q2d(stream->time_base) * 1000;
     const double timestamp_tolerance = std::max(0.01, timebase_ms / 2 + 1e-6);
     const int64_t start_time = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
@@ -240,9 +246,12 @@ int render_yuv(const RunConfig &run) {
         if (std::abs(t - frames * 1000.0 / fps) > timestamp_tolerance)
             throw std::runtime_error("Unexpected frame timestamps: CFR input required");
 
-        auto target_rotation = online.prepare_frame(t, imu);
+        StageTimes frame_times;
+        auto *times = run.profile_stabilization ? &frame_times : nullptr;
+        auto target_rotation = online.prepare_frame(t, imu, times);
         const auto &poses = online.poses();
         if (c.optical_correction) {
+            StageTimer timer(times, Stage::Optical);
             const double center = motion_time(c, t);
             std::optional<Eigen::Quaterniond> imu_pose;
             if (!poses.empty() && center >= poses.front().time_ms && center <= poses.back().time_ms)
@@ -259,15 +268,29 @@ int render_yuv(const RunConfig &run) {
             motion_time(c, t + c.readout_ms / 2) > poses.back().time_ms)
             ++held;
 
+        std::vector<Eigen::Matrix3d> rows;
+        {
+            StageTimer timer(times, Stage::Rows);
+            rows = rolling_shutter_matrices(c, poses, t, target_rotation);
+        }
         if (writer) {
-            writer->write(c, *r.source, poses, t, target_rotation, frames);
+            writer->write(c, *r.source, rows, frames, times);
         }
 #ifdef EIS_VULKAN_DISPLAY
-        else if (!display->present(*r.source, rolling_shutter_matrices(c, poses, t, target_rotation), t)) {
-            closed = true;
-            return;
+        else {
+            std::optional<double> remap_ms;
+            if (!display->present(*r.source, rows, t, remap_ms)) {
+                closed = true;
+                return;
+            }
+            if (remap_ms) {
+                gpu_timed = true;
+                frame_times[Stage::GpuRemap] = *remap_ms;
+            }
         }
 #endif
+        if (times)
+            totals.add(frame_times);
         if (++frames % 30 == 0) {
             std::cerr << "Frames: " << frames;
             if (limit)
@@ -325,6 +348,8 @@ int render_yuv(const RunConfig &run) {
         std::cerr << "Optical correction: " << optical_applied << " frames corrected, "
                   << frames - optical_applied << " frames used IMU only.\n";
     std::cerr << "Video only; audio omitted.\n";
+    if (run.profile_stabilization)
+        totals.report(std::cerr, frames, c.optical_correction, run.render_mode == RenderMode::Display, gpu_timed);
     return 0;
 }
 } // namespace eis

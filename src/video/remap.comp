@@ -5,6 +5,9 @@ layout(local_size_x = 16, local_size_y = 16) in;
 layout(std430, binding = 0) readonly buffer Source { uint bytes4[]; };
 layout(std430, binding = 1) readonly buffer Rotations { vec4 axes[]; };
 layout(std430, binding = 2) writeonly buffer Display { uint rgba[]; };
+// Profiling separates the two operations so the device clock can bracket just the warp.
+layout(constant_id = 0) const int pass = 0; // 0 = fused, 1 = warp, 2 = display conversion
+layout(std430, binding = 3) buffer Intermediate { vec4 sampledYuv[]; };
 
 layout(push_constant) uniform Frame {
     ivec2 inputSize;
@@ -52,16 +55,11 @@ float bilinear(int start, ivec2 size, vec2 pos, float border) {
     return mix(top, bottom, f.y);
 }
 
-void main() {
-    ivec2 dst = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(dst, p.surfaceSize)))
-        return;
-
+vec3 warp(ivec2 dst) {
     // Fit the calibrated output field of view into the drawable, including HiDPI windows.
     float scale = min(p.surfaceSize.x / p.outputSize.x, p.surfaceSize.y / p.outputSize.y);
     vec2 origin = 0.5 * (vec2(p.surfaceSize) - scale * p.outputSize);
     vec2 outPixel = (vec2(dst) + 0.5 - origin) / scale - 0.5;
-    vec3 rgb = vec3(0);
     if (all(greaterThanEqual(outPixel, vec2(-0.5))) && all(lessThan(outPixel, p.outputSize - 0.5))) {
         vec2 sensor = vec2(p.inputSize.x, p.virtualHeight);
         vec3 ray = vec3((outPixel / p.outputSize - 0.5) * sensor / (p.zoom * p.lens.xy), 1);
@@ -75,12 +73,32 @@ void main() {
         float y = bilinear(0, p.inputSize, src, 0);
         float cb = bilinear(uStart, chromaSize, src / 2, 128) - 128;
         float cr = bilinear(vStart, chromaSize, src / 2, 128) - 128;
-        y = p.fullRange != 0 ? y / 255 : (y - 16) / 219;
-        vec2 uv = vec2(cb, cr) / (p.fullRange != 0 ? 255.0 : 224.0);
-        float kr = p.krKb.x, kb = p.krKb.y;
-        rgb.r = y + 2 * (1 - kr) * uv.y;
-        rgb.b = y + 2 * (1 - kb) * uv.x;
-        rgb.g = (y - kr * rgb.r - kb * rgb.b) / (1 - kr - kb);
+        return vec3(y, cb, cr);
     }
-    rgba[dst.y * p.surfaceSize.x + dst.x] = packUnorm4x8(vec4(p.bgra != 0 ? rgb.bgr : rgb, 1));
+    return vec3(p.fullRange != 0 ? 0 : 16, 0, 0);
+}
+
+void main() {
+    ivec2 dst = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(dst, p.surfaceSize)))
+        return;
+    int index = dst.y * p.surfaceSize.x + dst.x;
+    vec3 yuv;
+    if (pass == 2) {
+        yuv = sampledYuv[index].xyz;
+    } else {
+        yuv = warp(dst);
+        if (pass == 1) {
+            sampledYuv[index] = vec4(yuv, 0);
+            return;
+        }
+    }
+    float y = p.fullRange != 0 ? yuv.x / 255 : (yuv.x - 16) / 219;
+    vec2 uv = yuv.yz / (p.fullRange != 0 ? 255.0 : 224.0);
+    float kr = p.krKb.x, kb = p.krKb.y;
+    vec3 rgb;
+    rgb.r = y + 2 * (1 - kr) * uv.y;
+    rgb.b = y + 2 * (1 - kb) * uv.x;
+    rgb.g = (y - kr * rgb.r - kb * rgb.b) / (1 - kr - kb);
+    rgba[index] = packUnorm4x8(vec4(p.bgra != 0 ? rgb.bgr : rgb, 1));
 }
