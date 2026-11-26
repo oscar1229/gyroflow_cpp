@@ -1,6 +1,7 @@
 {
   "input_video": "../data/GoPro Hero 6.MP4",
   "imu_json": "../data/gopro6_imu_reference.json",
+  "render_mode": "video",
   "output_video": "../output/gopro6_online_1080p_24mbps.mp4",
   "frame_limit": 0,
   "fps": 30,

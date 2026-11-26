@@ -33,6 +33,25 @@ add_executable(imu_stabilizer test/main.cpp src/video/video.cpp src/video/encodi
 target_link_libraries(imu_stabilizer PRIVATE stabilizer PkgConfig::FFMPEG)
 target_compile_options(imu_stabilizer PRIVATE -Wall -Wextra -Wpedantic)
 
+option(EIS_VULKAN_DISPLAY "Build the Vulkan display backend" ON)
+if(EIS_VULKAN_DISPLAY)
+    find_package(Vulkan REQUIRED)
+    pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+    find_program(GLSLANG_VALIDATOR glslangValidator)
+    if(NOT GLSLANG_VALIDATOR)
+        message(FATAL_ERROR "Install glslang-tools or configure with -DEIS_VULKAN_DISPLAY=OFF")
+    endif()
+    set(remap_header "${CMAKE_CURRENT_BINARY_DIR}/remap_spv.hpp")
+    add_custom_command(OUTPUT "${remap_header}"
+        COMMAND "${GLSLANG_VALIDATOR}" -V --vn remap_spv -o "${remap_header}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/video/remap.comp"
+        DEPENDS src/video/remap.comp VERBATIM)
+    target_sources(imu_stabilizer PRIVATE src/video/vulkan_display.cpp "${remap_header}")
+    target_include_directories(imu_stabilizer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(imu_stabilizer PRIVATE EIS_VULKAN_DISPLAY=1)
+    target_link_libraries(imu_stabilizer PRIVATE Vulkan::Vulkan PkgConfig::SDL2)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(optical_correction_test test/optical_correction_test.cpp)

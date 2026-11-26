@@ -7,6 +7,9 @@
 #include "sampling/lanczos4.hpp"
 #include "synchronization/time_offset.hpp"
 #include "video/encoding.hpp"
+#ifdef EIS_VULKAN_DISPLAY
+#include "video/vulkan_display.hpp"
+#endif
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -29,20 +32,33 @@ void checked(int code, const char *action) {
 }
 
 struct Resources {
-    AVFormatContext *input = nullptr, *output = nullptr;
-    AVCodecContext *decoder = nullptr, *encoder = nullptr;
-    AVFrame *source = av_frame_alloc(), *target = av_frame_alloc();
-    AVPacket *packet = av_packet_alloc(), *encoded = av_packet_alloc();
-    std::filesystem::path temporary;
+    AVFormatContext *input = nullptr;
+    AVCodecContext *decoder = nullptr;
+    AVFrame *source = av_frame_alloc();
+    AVPacket *packet = av_packet_alloc();
 
     ~Resources() {
         av_packet_free(&packet);
-        av_packet_free(&encoded);
         av_frame_free(&source);
-        av_frame_free(&target);
         avcodec_free_context(&decoder);
-        avcodec_free_context(&encoder);
         avformat_close_input(&input);
+    }
+};
+
+struct VideoWriter {
+    AVFormatContext *output = nullptr;
+    AVCodecContext *encoder = nullptr;
+    AVFrame *frame = av_frame_alloc();
+    AVPacket *encoded = av_packet_alloc();
+    AVStream *out = nullptr;
+    std::filesystem::path temporary;
+    cv::Mat mx, my;
+    size_t invalid = 0, pixels = 0;
+
+    ~VideoWriter() {
+        av_packet_free(&encoded);
+        av_frame_free(&frame);
+        avcodec_free_context(&encoder);
         if (output) {
             if (output->pb)
                 avio_closep(&output->pb);
@@ -52,6 +68,111 @@ struct Resources {
             std::error_code ignored;
             std::filesystem::remove(temporary, ignored);
         }
+    }
+
+    void open(const std::filesystem::path &path, const Config &c, AVCodecContext *decoder, AVRational rate) {
+        if (!frame || !encoded)
+            throw std::bad_alloc();
+        std::filesystem::create_directories(path.parent_path());
+        auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto candidate =
+            path.parent_path() / (path.stem().string() + ".partial-" + std::to_string(stamp) + ".mp4");
+        if (std::filesystem::exists(candidate))
+            throw std::runtime_error("Temporary path exists");
+        temporary = candidate;
+
+        checked(avformat_alloc_output_context2(&output, nullptr, "mp4", temporary.c_str()), "Create MP4");
+        const AVCodec *codec = avcodec_find_encoder_by_name("libx264");
+        if (!codec)
+            throw std::runtime_error("FFmpeg libx264 encoder is required");
+        encoder = avcodec_alloc_context3(codec);
+        if (!encoder)
+            throw std::bad_alloc();
+        open_h264_encoder(encoder, decoder, rate, c.output_width, c.output_height, c.bitrate_mbps,
+                          output->oformat->flags & AVFMT_GLOBALHEADER);
+
+        out = avformat_new_stream(output, nullptr);
+        if (!out)
+            throw std::bad_alloc();
+        out->time_base = encoder->time_base;
+        out->avg_frame_rate = rate;
+        checked(avcodec_parameters_from_context(out->codecpar, encoder), "Encoder parameters");
+        checked(avio_open(&output->pb, temporary.c_str(), AVIO_FLAG_WRITE), "Open output");
+        checked(avformat_write_header(output, nullptr), "Write MP4 header");
+
+        frame->width = c.output_width;
+        frame->height = c.output_height;
+        frame->format = encoder->pix_fmt;
+        frame->color_range = encoder->color_range;
+        frame->colorspace = encoder->colorspace;
+        frame->color_primaries = encoder->color_primaries;
+        frame->color_trc = encoder->color_trc;
+        checked(av_frame_get_buffer(frame, 32), "Allocate output frame");
+        std::cerr << "H.264 (Lanczos4), FFmpeg " << av_version_info() << ", GOP=" << encoder->gop_size << '\n';
+    }
+
+    void drain() {
+        int code;
+        while ((code = avcodec_receive_packet(encoder, encoded)) >= 0) {
+            if (encoded->duration <= 0)
+                encoded->duration = 1;
+            av_packet_rescale_ts(encoded, encoder->time_base, out->time_base);
+            encoded->stream_index = out->index;
+            checked(av_interleaved_write_frame(output, encoded), "Write encoded frame");
+            av_packet_unref(encoded);
+        }
+        if (code != AVERROR(EAGAIN) && code != AVERROR_EOF)
+            checked(code, "Read encoder packet");
+    }
+
+    void write(const Config &c, const AVFrame &input, const std::vector<Pose> &poses, double t,
+               const Eigen::Quaterniond &rotation, int index) {
+        checked(av_frame_make_writable(frame), "Prepare output buffer");
+        make_gyroflow_map(c, poses, t, rotation, mx, my);
+        for (int plane = 0; plane < 3; ++plane) {
+            int div = plane ? 2 : 1;
+            cv::Mat source(c.input_height / div, c.input_width / div, CV_8U, input.data[plane],
+                           input.linesize[plane]);
+            cv::Mat target(c.output_height / div, c.output_width / div, CV_8U, frame->data[plane],
+                           frame->linesize[plane]);
+            cv::Mat x, y;
+            if (plane) {
+                x.create(c.output_height / 2, c.output_width / 2, CV_32F);
+                y.create(x.size(), CV_32F);
+                for (int row = 0; row < x.rows; ++row)
+                    for (int col = 0; col < x.cols; ++col) {
+                        x.at<float>(row, col) = mx.at<float>(row * 2, col * 2) / 2;
+                        y.at<float>(row, col) = my.at<float>(row * 2, col * 2) / 2;
+                    }
+            } else {
+                x = mx;
+                y = my;
+            }
+
+            remap_lanczos4(source, target, x, y, plane ? 128 : 0);
+        }
+
+        invalid +=
+            cv::countNonZero((mx < 0) | (my < 0) | (mx >= c.input_width - 1) | (my >= c.input_height - 1));
+        pixels += mx.total();
+
+        frame->pts = index;
+        checked(avcodec_send_frame(encoder, frame), "Send output frame");
+        drain();
+    }
+
+    void finish(const std::filesystem::path &path, int frames) {
+        checked(avcodec_send_frame(encoder, nullptr), "Flush encoder");
+        drain();
+        checked(av_write_trailer(output), "Finalize MP4");
+        checked(avio_closep(&output->pb), "Close output");
+
+        std::filesystem::create_hard_link(temporary, path);
+        std::filesystem::remove(temporary);
+        temporary.clear();
+
+        std::cerr << "Saved " << path << ": " << frames << " frames, out-of-image pixels "
+                  << 100.0 * invalid / pixels << "%\n";
     }
 };
 } // namespace
@@ -65,7 +186,7 @@ int render_yuv(const RunConfig &run) {
     OpticalCorrection optical(c);
 
     Resources r;
-    if (!r.source || !r.target || !r.packet || !r.encoded)
+    if (!r.source || !r.packet)
         throw std::bad_alloc();
 
     checked(avformat_open_input(&r.input, run.input_video.c_str(), nullptr, nullptr), "Open video");
@@ -93,65 +214,26 @@ int render_yuv(const RunConfig &run) {
     if (r.decoder->pix_fmt != AV_PIX_FMT_YUV420P && r.decoder->pix_fmt != AV_PIX_FMT_YUVJ420P)
         throw std::runtime_error("Video input must be 8-bit YUV420");
 
-    std::filesystem::create_directories(output.parent_path());
-    auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    auto temporary =
-        output.parent_path() / (output.stem().string() + ".partial-" + std::to_string(stamp) + ".mp4");
-    if (std::filesystem::exists(temporary))
-        throw std::runtime_error("Temporary path exists");
-    r.temporary = temporary;
-
-    checked(avformat_alloc_output_context2(&r.output, nullptr, "mp4", temporary.c_str()), "Create MP4");
-    const AVCodec *encoder = avcodec_find_encoder_by_name("libx264");
-    if (!encoder)
-        throw std::runtime_error("FFmpeg libx264 encoder is required");
-    r.encoder = avcodec_alloc_context3(encoder);
-    if (!r.encoder)
-        throw std::bad_alloc();
-    open_h264_encoder(r.encoder, r.decoder, rate, c.output_width, c.output_height, c.bitrate_mbps,
-                      r.output->oformat->flags & AVFMT_GLOBALHEADER);
-
-    AVStream *out = avformat_new_stream(r.output, nullptr);
-    if (!out)
-        throw std::bad_alloc();
-    out->time_base = r.encoder->time_base;
-    out->avg_frame_rate = rate;
-    checked(avcodec_parameters_from_context(out->codecpar, r.encoder), "Encoder parameters");
-    checked(avio_open(&r.output->pb, temporary.c_str(), AVIO_FLAG_WRITE), "Open output");
-    checked(avformat_write_header(r.output, nullptr), "Write MP4 header");
-
-    r.target->width = c.output_width;
-    r.target->height = c.output_height;
-    r.target->format = r.encoder->pix_fmt;
-    r.target->color_range = r.encoder->color_range;
-    r.target->colorspace = r.encoder->colorspace;
-    r.target->color_primaries = r.encoder->color_primaries;
-    r.target->color_trc = r.encoder->color_trc;
-    checked(av_frame_get_buffer(r.target, 32), "Allocate output frame");
-
-    auto drain = [&]() {
-        int code;
-        while ((code = avcodec_receive_packet(r.encoder, r.encoded)) >= 0) {
-            if (r.encoded->duration <= 0)
-                r.encoded->duration = 1;
-            av_packet_rescale_ts(r.encoded, r.encoder->time_base, out->time_base);
-            r.encoded->stream_index = out->index;
-            checked(av_interleaved_write_frame(r.output, r.encoded), "Write encoded frame");
-            av_packet_unref(r.encoded);
-        }
-        if (code != AVERROR(EAGAIN) && code != AVERROR_EOF)
-            checked(code, "Read encoder packet");
-    };
+    std::optional<VideoWriter> writer;
+#ifdef EIS_VULKAN_DISPLAY
+    std::optional<VulkanDisplay> display;
+#endif
+    if (run.render_mode == RenderMode::Video) {
+        writer.emplace().open(output, c, r.decoder, rate);
+    } else {
+#ifdef EIS_VULKAN_DISPLAY
+        display.emplace(c);
+#else
+        throw std::runtime_error("Display requires a build with -DEIS_VULKAN_DISPLAY=ON");
+#endif
+    }
 
     int frames = 0, held = 0, optical_applied = 0;
-    size_t invalid = 0, pixels = 0;
+    bool closed = false;
     const double timebase_ms = av_q2d(stream->time_base) * 1000;
     const double timestamp_tolerance = std::max(0.01, timebase_ms / 2 + 1e-6);
     const int64_t start_time = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
-    cv::Mat mx, my;
-
     auto process = [&]() {
-        checked(av_frame_make_writable(r.target), "Prepare output buffer");
         if (r.source->best_effort_timestamp == AV_NOPTS_VALUE)
             throw std::runtime_error("Online synchronization requires decoded frame timestamps");
         const double t = (double(r.source->best_effort_timestamp) - double(start_time)) * timebase_ms;
@@ -173,41 +255,19 @@ int render_yuv(const RunConfig &run) {
             }
         }
 
-        make_gyroflow_map(c, poses, t, target_rotation, mx, my);
         if (poses.empty() || motion_time(c, t - c.readout_ms / 2) < poses.front().time_ms ||
             motion_time(c, t + c.readout_ms / 2) > poses.back().time_ms)
             ++held;
 
-        for (int plane = 0; plane < 3; ++plane) {
-            int div = plane ? 2 : 1;
-            cv::Mat source(c.input_height / div, c.input_width / div, CV_8U, r.source->data[plane],
-                           r.source->linesize[plane]);
-            cv::Mat target(c.output_height / div, c.output_width / div, CV_8U, r.target->data[plane],
-                           r.target->linesize[plane]);
-            cv::Mat x, y;
-            if (plane) {
-                x.create(c.output_height / 2, c.output_width / 2, CV_32F);
-                y.create(x.size(), CV_32F);
-                for (int row = 0; row < x.rows; ++row)
-                    for (int col = 0; col < x.cols; ++col) {
-                        x.at<float>(row, col) = mx.at<float>(row * 2, col * 2) / 2;
-                        y.at<float>(row, col) = my.at<float>(row * 2, col * 2) / 2;
-                    }
-            } else {
-                x = mx;
-                y = my;
-            }
-
-            remap_lanczos4(source, target, x, y, plane ? 128 : 0);
+        if (writer) {
+            writer->write(c, *r.source, poses, t, target_rotation, frames);
         }
-
-        invalid +=
-            cv::countNonZero((mx < 0) | (my < 0) | (mx >= c.input_width - 1) | (my >= c.input_height - 1));
-        pixels += mx.total();
-
-        r.target->pts = frames;
-        checked(avcodec_send_frame(r.encoder, r.target), "Send output frame");
-        drain();
+#ifdef EIS_VULKAN_DISPLAY
+        else if (!display->present(*r.source, rolling_shutter_matrices(c, poses, t, target_rotation), t)) {
+            closed = true;
+            return;
+        }
+#endif
         if (++frames % 30 == 0) {
             std::cerr << "Frames: " << frames;
             if (limit)
@@ -216,12 +276,14 @@ int render_yuv(const RunConfig &run) {
         }
     };
 
-    std::cerr << "C++: online VQF -> bounded lookahead SLERP -> fixed crop -> Lanczos4 -> H.264\n";
-    std::cerr << "FFmpeg: " << av_version_info() << ", avcodec " << avcodec_version()
-              << ", GOP=" << r.encoder->gop_size << "\n";
-
     bool eof = false;
-    while (!limit || frames < limit) {
+    while (!closed && (!limit || frames < limit)) {
+#ifdef EIS_VULKAN_DISPLAY
+        if (display && !display->is_open()) {
+            closed = true;
+            break;
+        }
+#endif
         int code = avcodec_receive_frame(r.decoder, r.source);
         if (code >= 0) {
             process();
@@ -251,19 +313,12 @@ int render_yuv(const RunConfig &run) {
         }
     }
 
-    if (!frames || (limit && frames != limit))
+    if (!closed && (!frames || (limit && frames != limit)))
         throw std::runtime_error("Video ended before expected frame count");
-    checked(avcodec_send_frame(r.encoder, nullptr), "Flush encoder");
-    drain();
-    checked(av_write_trailer(r.output), "Finalize MP4");
-    checked(avio_closep(&r.output->pb), "Close output");
-
-    std::filesystem::create_hard_link(temporary, output);
-    std::filesystem::remove(temporary);
-    r.temporary.clear();
-
-    std::cerr << "Saved " << output << ": " << frames << " frames, out-of-image pixels "
-              << 100.0 * invalid / pixels << "%\n";
+    if (writer)
+        writer->finish(output, frames);
+    else
+        std::cerr << "Displayed " << frames << " frames\n";
     if (held)
         std::cerr << "WARNING: " << held << " frames overlap missing IMU coverage; endpoints held.\n";
     if (c.optical_correction)

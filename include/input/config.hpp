@@ -28,8 +28,11 @@ struct Config {
     bool optical_correction = false;
 };
 
+enum class RenderMode { Video, Display };
+
 struct RunConfig {
     Config processing;
+    RenderMode render_mode = RenderMode::Video;
     std::filesystem::path input_video, output_video, imu_json;
     int frame_limit = 0;
 };

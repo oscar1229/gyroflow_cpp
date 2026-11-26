@@ -13,16 +13,17 @@ int main(int argc, char **argv) {
         auto run = eis::load_run_config(argv[1]);
         const auto &config = run.processing;
         const auto &output = run.output_video;
-        if (output.extension() != ".mp4")
-            throw std::runtime_error("Output must end in .mp4");
-        if (std::filesystem::exists(output))
-            throw std::runtime_error("Refusing to overwrite: " + output.string());
-
-        std::cerr << "Input: " << run.input_video << "\nOutput: " << output
-                  << "\nResolution: " << config.output_width << 'x' << config.output_height
-                  << "; target bitrate: " << config.bitrate_mbps * 1024 * 1024 / 1e6
-                  << " Mbps; frame limit: " << run.frame_limit
-                  << " (0 = whole video)\n";
+        std::cerr << "Input: " << run.input_video << '\n';
+        if (run.render_mode == eis::RenderMode::Video) {
+            if (output.extension() != ".mp4")
+                throw std::runtime_error("Output must end in .mp4");
+            if (std::filesystem::exists(output))
+                throw std::runtime_error("Refusing to overwrite: " + output.string());
+            std::cerr << "Output: " << output << ", target bitrate: "
+                      << config.bitrate_mbps * 1024 * 1024 / 1e6 << " Mbps\n";
+        }
+        std::cerr << "Resolution: " << config.output_width << 'x' << config.output_height
+                  << ", frame limit: " << run.frame_limit << " (0 = whole video)\n";
         std::cerr << "IMU: " << run.imu_json << "\nNominal input rates: " << config.fps
                   << " fps, " << config.imu_hz << " Hz; lookahead: " << config.delay_ms << " ms\n";
 

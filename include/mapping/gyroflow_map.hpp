@@ -7,6 +7,9 @@
 
 namespace eis {
 
+std::vector<Eigen::Matrix3d> rolling_shutter_matrices(const Config &config, const std::vector<Pose> &poses,
+                                                       double video_ms, const Eigen::Quaterniond &target);
+
 void make_gyroflow_map(const Config &config, const std::vector<Pose> &poses, double video_ms,
                        const Eigen::Quaterniond &target, cv::Mat &x, cv::Mat &y);
 

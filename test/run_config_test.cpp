@@ -40,11 +40,13 @@ int main(int argc, char **argv) {
               "Output resolution was ignored");
 
         json["input_video"] = (base / "absolute.mp4").string();
+        json.erase("render_mode");
         json.erase("frame_limit");
         json.erase("optical_correction");
         write();
         run = eis::load_run_config(scratch);
         check(run.input_video == base / "absolute.mp4", "Absolute path changed");
+        check(run.render_mode == eis::RenderMode::Video, "Missing render_mode must save video");
         check(run.frame_limit == 0, "Absent frame limit must mean the whole video");
         check(!run.processing.optical_correction, "Absent optical_correction must default to off");
 
@@ -62,6 +64,16 @@ int main(int argc, char **argv) {
             }
             check(rejected, "Accepted invalid run config");
         };
+        json["render_mode"] = "display";
+        json.erase("output_video");
+        write();
+        run = eis::load_run_config(scratch);
+        check(run.render_mode == eis::RenderMode::Display && run.output_video.empty(),
+              "Display must work without an output path");
+        json["render_mode"] = "unknown";
+        json["output_video"] = "output.mp4";
+        reject();
+        json["render_mode"] = "video";
         json["optical_correction"] = "true";
         reject();
         json.erase("optical_correction");
