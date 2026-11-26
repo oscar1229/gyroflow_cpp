@@ -48,7 +48,15 @@ GoPro 示例的 IMU 实际间隔约 5.027 ms，因此定位样本时使用这些
 3. 顺序读取截止点以内的样本。读取器预读下一条的时间戳，将六轴读数留到截止点覆盖该条时解析。[JSON 读取器](../src/input/imu_json.cpp)
 4. 每条新样本只送入在线 VQF 一次，得到实际姿态。同时更新前向 SLERP。生成当前目标姿态时，再在已读入的未来 IMU 范围内做一次局部反向 SLERP。
 5. 开启光学修正时，用上一帧和当前帧的亮度图估计帧间旋转，把视觉和 IMU 的旋转差用于修正当前帧映射。[光学修正](../src/motion/optical_correction.cpp)
-6. 使用当前帧的目标姿态、源图行曝光时刻和固定裁切比例生成鱼眼和滚动快门映射，再执行 Lanczos4 重采样和低延迟 H.264 编码。[映射器](../src/mapping/gyroflow_map.cpp)
+6. 根据目标姿态和各行曝光时刻生成滚动快门旋转矩阵。两种输出共用这些矩阵、鱼眼标定和固定裁切比例。[映射器](../src/mapping/gyroflow_map.cpp)
+
+### 输出到窗口或 MP4
+
+`render_mode` 默认为 `video`。CPU 生成逐像素映射，对 Y、U、V 三个平面执行 Lanczos4 重采样，随后 FFmpeg 用 libx264 编码并写入 `output_video`。已有同名文件时程序会提示更换路径。[视频循环](../src/video/video.cpp)
+
+设为 `display` 时，FFmpeg 在 CPU 上解码当前 YUV420 帧。CPU 完成姿态估计和逐行矩阵计算后，把原始 YUV 和矩阵上传到 Vulkan。计算着色器为每个输出像素做鱼眼投影、滚动快门行选择和双线性采样，再根据视频色彩范围与矩阵系数转换到 RGB。结果通过 Vulkan 交换链呈现在 SDL2 窗口中。双线性采样用于降低预览开销，细节锐度可能与 Lanczos4 成片不同。[着色器](../src/video/remap.comp) · [Vulkan 窗口](../src/video/vulkan_display.cpp)
+
+预览按帧 PTS 安排呈现；处理超出一帧的时间预算时会按平台实际速度播放。`delay_ms` 继续限制可见的未来 IMU 范围。`frame_limit` 对两种模式都有效，按 Esc 或关闭窗口可提前结束预览。`output_video` 和编码码率只用于保存模式。
 
 例如帧 PTS 为 1000 ms，延迟为 100 ms，同步偏移为 +50 ms，则允许使用到 IMU 时间 1050 ms 的读数。
 代码为滚动快门保留最早一行前的一个姿态样本，持续丢弃更早的姿态。VQF 及前向平滑用状态保留历史影响。

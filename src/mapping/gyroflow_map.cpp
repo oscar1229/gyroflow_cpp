@@ -22,10 +22,14 @@ cv::Point2d pixel_with_rows(const Config &c, const std::vector<M> &rows, double 
     return lens_project(c, rows[row] * ray);
 }
 
-std::vector<M> matrices(const Config &c, const std::vector<Pose> &poses, double t, const Q &left) {
+} // namespace
+
+std::vector<M> rolling_shutter_matrices(const Config &c, const std::vector<Pose> &poses, double t,
+                                        const Q &target) {
     if (poses.empty())
         return {M::Identity()};
 
+    const Q left = target.conjugate();
     int count = c.readout_ms > 0 ? c.input_height : 1;
 
     std::vector<M> rows;
@@ -39,11 +43,9 @@ std::vector<M> matrices(const Config &c, const std::vector<Pose> &poses, double 
     return rows;
 }
 
-} // namespace
-
 void make_gyroflow_map(const Config &c, const std::vector<Pose> &poses, double video_ms, const Q &target,
                        cv::Mat &mx, cv::Mat &my) {
-    const auto rows = matrices(c, poses, video_ms, target.conjugate());
+    const auto rows = rolling_shutter_matrices(c, poses, video_ms, target);
     const double fov = 1 / c.zoom;
     mx.create(c.output_height, c.output_width, CV_32F);
     my.create(c.output_height, c.output_width, CV_32F);

@@ -15,10 +15,13 @@ ctest --test-dir build --output-on-failure
 
 输入是 GoPro HERO6 视频和同一拍摄片段的 IMU JSON。默认输出 1920×1080 H.264 到 `output/gopro6_online_1080p_24mbps.mp4`。`frame_limit` 设为 90 可测试前 90 帧，设为 0 会处理完整视频。输出文件已存在时程序拒绝覆盖。
 
+要直接预览，在 `config/gopro6_online.json` 中把 `"render_mode": "video"` 改为 `"render_mode": "display"`，运行同一条命令。窗口按视频时间戳播放，按 Esc 或关闭窗口可提前结束。预览只读取输入，`output_video` 可以省略。日志中的 `Vulkan display` 给出实际使用的设备。
+
 ## 配置
 
 | 参数 | 用途 |
 |---|---|
+| `render_mode` | `video`（默认）保存 H.264 MP4；`display` 使用 Vulkan 实时预览 |
 | `input_video` | 恒帧率、8-bit YUV420 输入 MP4 |
 | `imu_json` | 按时间戳递增的七列 IMU JSON |
 | `fps` | 输入图像的标称帧率，示例为 30 fps |
@@ -53,3 +56,5 @@ sudo apt install build-essential cmake libeigen3-dev nlohmann-json3-dev libopenc
 ```
 
 VQF 使用 `third_party/vqf` 中的在线 C++ 实现。
+
+默认构建包含 Vulkan 预览。在 Ubuntu 安装 `libvulkan-dev libsdl2-dev glslang-tools`，运行预览时需要图形会话和支持 Vulkan 呈现的驱动。只需要保存视频时，可使用 `cmake -S . -B build -DEIS_VULKAN_DISPLAY=OFF` 构建。重新启用时把该选项设为 `ON`。

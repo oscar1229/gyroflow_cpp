@@ -111,7 +111,11 @@ RunConfig load_run_config(const std::filesystem::path &path) {
 
     RunConfig run;
     run.input_video = resolve("input_video");
-    run.output_video = resolve("output_video");
+    const auto mode = j.value("render_mode", std::string("video"));
+    require(mode == "video" || mode == "display", "render_mode must be video or display");
+    run.render_mode = mode == "display" ? RenderMode::Display : RenderMode::Video;
+    if (run.render_mode == RenderMode::Video)
+        run.output_video = resolve("output_video");
     run.imu_json = resolve("imu_json");
 
     auto limit = j.value("frame_limit", nlohmann::json(0));
