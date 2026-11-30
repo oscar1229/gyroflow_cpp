@@ -18,7 +18,12 @@ cmake --build build -j 4
 | `imu_hz` | 200 | VQF 使用的固定采样率，积分步长为 5 ms |
 | `delay_ms` | 100 | 每帧允许查阅的未来时间，单位毫秒，可以设为 0 |
 | `imu_json` | `../data/gopro6_imu_reference.json` | 与输入画面对应的时序 IMU 样本 |
-| `smoothing_seconds` | 0.15 | 四元数滤波时间常数，0 表示跳过平滑 |
+| `smoothness` | 0.5 | Gyroflow Default 全局平滑强度 |
+| `smoothness_pitch`、`smoothness_yaw`、`smoothness_roll` | 0.5 | `per_axis=true` 时分别控制三个轴 |
+| `max_smoothness` | 1.0 s | 低速时的平滑时间常数 |
+| `alpha_0_1s` | 0.1 s | 高速时的时间常数及角速度、姿态偏移曲线的平滑常数 |
+| `per_axis` | `false` | 是否分别平滑 pitch、yaw、roll |
+| `second_pass` | `true` | 是否按原始与首轮平滑姿态间的距离执行第二轮平滑 |
 | `optical_correction` | `false` | 设为 `true` 后启用相邻帧 KLT 光流修正 |
 | `zoom` | 1.3 | 固定裁切倍率，用于给视野补偿留出余量 |
 | `bitrate_mbps` | 24 | H.264 目标平均码率，按 1024² 换算 |
@@ -46,7 +51,7 @@ GoPro 示例的 IMU 实际间隔约 5.027 ms，因此定位样本时使用这些
 1. 解码并交付一帧，读取该帧相对视频轨道起点的 PTS。[视频循环](../src/video/video.cpp)
 2. 计算 `motion_time(PTS + delay_ms)`，用配置中的 `offsets` 把这个截止点从视频时钟反算到 IMU 时钟。[在线估计器](../src/pipeline/online_stabilizer.cpp)
 3. 顺序读取截止点以内的样本。读取器预读下一条的时间戳，将六轴读数留到截止点覆盖该条时解析。[JSON 读取器](../src/input/imu_json.cpp)
-4. 每条新样本只送入在线 VQF 一次，得到实际姿态。同时更新前向 SLERP。生成当前目标姿态时，再在已读入的未来 IMU 范围内做一次局部反向 SLERP。
+4. 每条新样本只送入在线 VQF 一次，得到实际姿态。Gyroflow Default 模式在保留的历史和前瞻窗口内按角速度调整平滑权重，执行正向与反向姿态平滑，并可按原始/平滑轨迹距离再平滑一轮。
 5. 开启光学修正时，用上一帧和当前帧的亮度图估计帧间旋转，把视觉和 IMU 的旋转差用于修正当前帧映射。[光学修正](../src/motion/optical_correction.cpp)
 6. 根据目标姿态和各行曝光时刻生成滚动快门旋转矩阵。两种输出共用这些矩阵、鱼眼标定和固定裁切比例。[映射器](../src/mapping/gyroflow_map.cpp)
 
@@ -56,10 +61,10 @@ GoPro 示例的 IMU 实际间隔约 5.027 ms，因此定位样本时使用这些
 
 设为 `display` 时，FFmpeg 在 CPU 上解码当前 YUV420 帧。CPU 完成姿态估计和逐行矩阵计算后，把原始 YUV 和矩阵上传到 Vulkan。计算着色器为每个输出像素做鱼眼投影、滚动快门行选择和双线性采样，再根据视频色彩范围与矩阵系数转换到 RGB。结果通过 Vulkan 交换链呈现在 SDL2 窗口中。双线性采样用于降低预览开销，细节锐度可能与 Lanczos4 成片不同。[着色器](../src/video/remap.comp) · [Vulkan 窗口](../src/video/vulkan_display.cpp)
 
-预览按帧 PTS 安排呈现；处理超出一帧的时间预算时会按平台实际速度播放。`delay_ms` 继续限制可见的未来 IMU 范围。`frame_limit` 对两种模式都有效，按 Esc 或关闭窗口可提前结束预览。`output_video` 和编码码率只用于保存模式。
+预览按帧 PTS 安排呈现；处理超出一帧的时间预算时会按平台实际速度播放。`delay_ms` 继续限制可见的未来 IMU 范围。Gyroflow Default 平滑保留约五个 `max_smoothness` 时间常数的历史。窗口边界和离线 Gyroflow 会因完整轨迹与裁切限制反馈不可用而有差异。旧配置若只含 `smoothing_seconds`，继续使用旧固定平滑。`frame_limit` 对两种模式都有效，按 Esc 或关闭窗口可提前结束预览。`output_video` 和编码码率只用于保存模式。
 
 例如帧 PTS 为 1000 ms，延迟为 100 ms，同步偏移为 +50 ms，则允许使用到 IMU 时间 1050 ms 的读数。
-代码为滚动快门保留最早一行前的一个姿态样本，持续丢弃更早的姿态。VQF 及前向平滑用状态保留历史影响。
+VQF 的滤波状态跨帧保留全部已读样本的历史影响。滚动快门插值保留第一行时刻之前最近的姿态样本；Gyroflow Default 另外保留约五个时间常数的姿态窗口，每帧在窗口内重算平滑轨迹。
 当当前帧的行时间不在姿态覆盖范围内时保持端点姿态。首帧没有可用 IMU 时只做镜头映射和裁切。
 
 当前前瞻使用未来 IMU。光学修正最多使用上一帧和当前帧。MP4 的探测、B 帧重排和系统 I/O 仍可产生底层读缓冲。

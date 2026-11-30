@@ -23,6 +23,7 @@ add_library(stabilizer
     src/mapping/gyroflow_map.cpp
     src/sampling/lanczos4.cpp
     src/pipeline/online_stabilizer.cpp
+    src/pipeline/gyroflow_smoothing.cpp
     src/pipeline/timing.cpp
 )
 target_include_directories(stabilizer PUBLIC include ${OpenCV_INCLUDE_DIRS})
@@ -62,6 +63,10 @@ if(BUILD_TESTING)
     add_executable(online_test test/online_test.cpp)
     target_link_libraries(online_test PRIVATE stabilizer)
     add_test(NAME online_lookahead COMMAND online_test "${CMAKE_CURRENT_BINARY_DIR}/online_test.json")
+
+    add_executable(gyroflow_smoothing_test test/gyroflow_smoothing_test.cpp)
+    target_link_libraries(gyroflow_smoothing_test PRIVATE stabilizer)
+    add_test(NAME gyroflow_smoothing COMMAND gyroflow_smoothing_test)
 
     add_executable(run_config_test test/run_config_test.cpp)
     target_link_libraries(run_config_test PRIVATE stabilizer)
