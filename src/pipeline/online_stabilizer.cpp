@@ -46,22 +46,23 @@ void OnlineStabilizer::update(const ImuSample &sample, StageTimes *times) {
 
 Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReader &reader, StageTimes *times) {
     const auto start = times ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    const double cutoff = motion_time(config_, video_ms + config_.delay_ms);
-    const double earliest = motion_time(config_, video_ms - config_.readout_ms / 2);
-    const double center = motion_time(config_, video_ms);
+    const double cutoff = motion_time(config_, video_ms + config_.delay_ms); // 截至时间
+    const double earliest = motion_time(config_, video_ms - config_.readout_ms / 2); // 图像首行读取的时间
+    const double center = motion_time(config_, video_ms); // 图像中间行读取时间
 
     // Keep one predecessor for rolling-shutter interpolation and for the forward filter state.
     auto first = std::lower_bound(poses_.begin(), poses_.end(), earliest,
                                   [](const Pose &pose, double time) { return pose.time_ms < time; });
     if (first != poses_.begin())
         --first;
-    auto discard = first - poses_.begin();
+    auto discard = first - poses_.begin(); // 丢弃数量
     poses_.erase(poses_.begin(), first);
     smoothed_.erase(smoothed_.begin(), smoothed_.begin() + discard);
 
     while (auto sample = reader.read_through(cutoff)) {
-        update(*sample, times);
+        update(*sample, times); // 更新姿态轨迹
         // A large input seek must not retain every sample between the two frames.
+        // 大幅度时间跳跃情况下更新
         if (poses_.size() >= 2 && poses_[poses_.size() - 2].time_ms < earliest &&
             sample->time_ms < earliest) {
             poses_.erase(poses_.begin(), poses_.end() - 1);
@@ -81,8 +82,8 @@ Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReade
     if (config_.smoothing_seconds == 0)
         return orientation_at(poses_, center);
 
-    auto target = orientation_at(smoothed_, center);
-    if (center >= smoothed_.back().time_ms)
+    auto target = orientation_at(smoothed_, center); // 平滑插值
+    if (center >= smoothed_.back().time_ms) // 无未来样本，则直接使用target
         return target;
 
     // Run the backward filter only over the future samples admitted for this frame.
