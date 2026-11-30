@@ -195,7 +195,7 @@ int render_yuv(const RunConfig &run) {
 
     checked(avformat_open_input(&r.input, run.input_video.c_str(), nullptr, nullptr), "Open video");
     checked(avformat_find_stream_info(r.input, nullptr), "Read video streams");
-    int index = av_find_best_stream(r.input, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    int index = av_find_best_stream(r.input, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0); // 选出一帧，读取帧率,分辨率
     checked(index, "Find video");
     auto stream = r.input->streams[index];
     auto rate = av_guess_frame_rate(r.input, stream, nullptr);
@@ -206,6 +206,7 @@ int render_yuv(const RunConfig &run) {
     if (c.readout_ms > 1000 / fps)
         throw std::runtime_error("Readout exceeds a frame period");
 
+    // 配置解码器
     const AVCodec *decoder = avcodec_find_decoder(stream->codecpar->codec_id);
     if (!decoder)
         throw std::runtime_error("No decoder");
@@ -232,14 +233,16 @@ int render_yuv(const RunConfig &run) {
 #endif
     }
 
-    int frames = 0, held = 0, optical_applied = 0;
+    // 性能统计
+    int frames = 0, held = 0, optical_applied = 0; // held: 无imu数据的帧
     bool closed = false;
     StageTimes totals;
     bool gpu_timed = false;
-    const double timebase_ms = av_q2d(stream->time_base) * 1000;
+    const double timebase_ms = av_q2d(stream->time_base) * 1000; // 一个时间戳等于多少ms
     const double timestamp_tolerance = std::max(0.01, timebase_ms / 2 + 1e-6);
     const int64_t start_time = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
     auto process = [&]() {
+        // 将时间戳换算为视频流起点的毫秒数
         if (r.source->best_effort_timestamp == AV_NOPTS_VALUE)
             throw std::runtime_error("Online synchronization requires decoded frame timestamps");
         const double t = (double(r.source->best_effort_timestamp) - double(start_time)) * timebase_ms;
@@ -247,9 +250,10 @@ int render_yuv(const RunConfig &run) {
             throw std::runtime_error("Unexpected frame timestamps: CFR input required");
 
         StageTimes frame_times;
-        auto *times = run.profile_stabilization ? &frame_times : nullptr;
-        auto target_rotation = online.prepare_frame(t, imu, times);
-        const auto &poses = online.poses();
+        auto *times = run.profile_stabilization ? &frame_times : nullptr; // 计时
+        auto target_rotation = online.prepare_frame(t, imu, times); // t:当前时间，从imu中读取范围内数据，得到增稳后的目标相机朝向
+        const auto &poses = online.poses(); // 实际相机姿态
+        // 光学校正，默认false
         if (c.optical_correction) {
             StageTimer timer(times, Stage::Optical);
             const double center = motion_time(c, t);
@@ -264,6 +268,7 @@ int render_yuv(const RunConfig &run) {
             }
         }
 
+        // 无imu数据覆盖到的帧
         if (poses.empty() || motion_time(c, t - c.readout_ms / 2) < poses.front().time_ms ||
             motion_time(c, t + c.readout_ms / 2) > poses.back().time_ms)
             ++held;
@@ -271,7 +276,7 @@ int render_yuv(const RunConfig &run) {
         std::vector<Eigen::Matrix3d> rows;
         {
             StageTimer timer(times, Stage::Rows);
-            rows = rolling_shutter_matrices(c, poses, t, target_rotation);
+            rows = rolling_shutter_matrices(c, poses, t, target_rotation); // 快门校正，计算补偿方法
         }
         if (writer) {
             writer->write(c, *r.source, rows, frames, times);
@@ -307,7 +312,7 @@ int render_yuv(const RunConfig &run) {
             break;
         }
 #endif
-        int code = avcodec_receive_frame(r.decoder, r.source);
+        int code = avcodec_receive_frame(r.decoder, r.source); // 包括解码器缓存全部读完
         if (code >= 0) {
             process();
             av_frame_unref(r.source);
@@ -321,7 +326,7 @@ int render_yuv(const RunConfig &run) {
             throw std::runtime_error("Decoder stalled at EOF");
         bool found = false;
         while (!found) {
-            code = av_read_frame(r.input, r.packet);
+            code = av_read_frame(r.input, r.packet); // mp4文件读完
             if (code == AVERROR_EOF) {
                 eof = true;
                 checked(avcodec_send_packet(r.decoder, nullptr), "Flush decoder");

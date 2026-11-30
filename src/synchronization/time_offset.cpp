@@ -19,7 +19,7 @@ double motion_time(const Config &c, double video_ms) {
         return video_ms - c.offsets.back().video_minus_motion_ms;
 
     auto lo = hi - 1;
-    double f = (video_ms - video_time(*lo)) / (video_time(*hi) - video_time(*lo));
+    double f = (video_ms - video_time(*lo)) / (video_time(*hi) - video_time(*lo)); // 百分比
     return lo->motion_ms + f * (hi->motion_ms - lo->motion_ms);
 }
 

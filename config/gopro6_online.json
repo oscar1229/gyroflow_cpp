@@ -4,7 +4,7 @@
   "render_mode": "display",
   "profile_stabilization": true,
   "output_video": "../output/gopro6_online_1080p_24mbps.mp4",
-  "frame_limit": 90,
+  "frame_limit": 0,
   "fps": 30,
   "imu_hz": 200,
   "delay_ms": 100,
