@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pipeline/online_stabilizer.hpp"
+#include "pipeline/gyroflow_smoothing.hpp"
 #include "synchronization/time_offset.hpp"
 #include <algorithm>
 #include <cmath>
@@ -36,7 +37,7 @@ void OnlineStabilizer::update(const ImuSample &sample, StageTimes *times) {
     }
     StageTimer timer(times, Stage::Smoothing);
     auto smooth = q;
-    if (!smoothed_.empty() && config_.smoothing_seconds > 0) {
+    if (!config_.gyroflow_smoothing && !smoothed_.empty() && config_.smoothing_seconds > 0) {
         const auto &prev = smoothed_.back();
         smooth = slerp(prev.rotation, q, weight(sample.time_ms - prev.time_ms, config_.smoothing_seconds));
     }
@@ -49,9 +50,13 @@ Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReade
     const double cutoff = motion_time(config_, video_ms + config_.delay_ms); // 截至时间
     const double earliest = motion_time(config_, video_ms - config_.readout_ms / 2); // 图像首行读取的时间
     const double center = motion_time(config_, video_ms); // 图像中间行读取时间
+    const double history_start = config_.gyroflow_smoothing
+                                    ? motion_time(config_, video_ms - 5000.0 * config_.max_smoothness)
+                                    : earliest;
+    const double keep_from = std::min(earliest, history_start);
 
     // Keep one predecessor for rolling-shutter interpolation and for the forward filter state.
-    auto first = std::lower_bound(poses_.begin(), poses_.end(), earliest,
+    auto first = std::lower_bound(poses_.begin(), poses_.end(), keep_from,
                                   [](const Pose &pose, double time) { return pose.time_ms < time; });
     if (first != poses_.begin())
         --first;
@@ -63,8 +68,8 @@ Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReade
         update(*sample, times); // 更新姿态轨迹
         // A large input seek must not retain every sample between the two frames.
         // 大幅度时间跳跃情况下更新
-        if (poses_.size() >= 2 && poses_[poses_.size() - 2].time_ms < earliest &&
-            sample->time_ms < earliest) {
+        if (poses_.size() >= 2 && poses_[poses_.size() - 2].time_ms < keep_from &&
+            sample->time_ms < keep_from) {
             poses_.erase(poses_.begin(), poses_.end() - 1);
             smoothed_.erase(smoothed_.begin(), smoothed_.end() - 1);
         }
@@ -79,10 +84,13 @@ Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReade
     if (poses_.empty())
         return Eigen::Quaterniond::Identity();
 
+    if (config_.gyroflow_smoothing)
+        return orientation_at(smooth_gyroflow_default(config_, poses_), center);
+
     if (config_.smoothing_seconds == 0)
         return orientation_at(poses_, center);
 
-    auto target = orientation_at(smoothed_, center); // 平滑插值
+    auto target = orientation_at(smoothed_, center); // 平滑插值目标位姿
     if (center >= smoothed_.back().time_ms) // 无未来样本，则直接使用target
         return target;
 

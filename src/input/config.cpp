@@ -46,6 +46,10 @@ Config parse_config(const nlohmann::json &j) {
     c.imu_hz = number(j.at("imu_hz"));
     c.delay_ms = number(j.at("delay_ms"));
     c.optical_correction = j.value("optical_correction", false);
+    c.gyroflow_smoothing = j.contains("smoothness") || j.contains("smoothness_pitch") ||
+                           j.contains("smoothness_yaw") || j.contains("smoothness_roll") ||
+                           j.contains("max_smoothness") || j.contains("alpha_0_1s") ||
+                           j.contains("per_axis") || j.contains("second_pass");
     c.bitrate_mbps = number(j.value("bitrate_mbps", nlohmann::json(c.bitrate_mbps)));
     require(c.fps > 0 && c.fps <= 240 && c.imu_hz > 0 && std::isfinite(1 / c.imu_hz) && c.delay_ms >= 0,
             "Invalid online timing");
@@ -69,11 +73,26 @@ Config parse_config(const nlohmann::json &j) {
         c.distortion[i] = number(d[i]);
 
     c.readout_ms = number(j.at("readout_ms"));
-    c.smoothing_seconds = number(j.at("smoothing_seconds"));
+    c.smoothing_seconds = number(j.value("smoothing_seconds", nlohmann::json(c.smoothing_seconds)));
+    c.smoothness = number(j.value("smoothness", nlohmann::json(c.smoothness)));
+    c.smoothness_pitch = number(j.value("smoothness_pitch", nlohmann::json(c.smoothness_pitch)));
+    c.smoothness_yaw = number(j.value("smoothness_yaw", nlohmann::json(c.smoothness_yaw)));
+    c.smoothness_roll = number(j.value("smoothness_roll", nlohmann::json(c.smoothness_roll)));
+    c.max_smoothness = number(j.value("max_smoothness", nlohmann::json(c.max_smoothness)));
+    c.alpha_0_1s = number(j.value("alpha_0_1s", nlohmann::json(c.alpha_0_1s)));
+    c.per_axis = j.value("per_axis", false);
+    c.second_pass = j.value("second_pass", true);
     c.zoom = number(j.at("zoom"));
     c.field_limit = number(j.at("field_limit"));
     require(c.readout_ms >= 0 && c.readout_ms < 100, "Readout must be in [0, 100) ms");
     require(c.smoothing_seconds >= 0 && c.smoothing_seconds <= 10, "Smoothing must be in [0, 10] seconds");
+    require(c.smoothness >= 0.001 && c.smoothness <= 1 && c.smoothness_pitch >= 0.001 &&
+                c.smoothness_pitch <= 1 && c.smoothness_yaw >= 0.001 && c.smoothness_yaw <= 1 &&
+                c.smoothness_roll >= 0.001 && c.smoothness_roll <= 1,
+            "Gyroflow smoothness must be in [0.001, 1]");
+    require(c.max_smoothness >= 0.1 && c.max_smoothness <= 5 &&
+                c.alpha_0_1s >= 0.01 && c.alpha_0_1s <= 1,
+            "Gyroflow time constants are outside their supported ranges");
     require(c.zoom >= 1 && c.zoom <= 10, "Zoom must be in [1, 10]");
     require(c.field_limit > 0, "Invalid field limit");
 

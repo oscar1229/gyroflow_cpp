@@ -24,6 +24,7 @@ int main(int argc, char **argv) {
         std::ifstream input(fixture);
         auto json = nlohmann::json::parse(input);
         json["input_video"] = "../input video.mp4";
+        json["render_mode"] = "video";
         json["output_video"] = "results/output.mp4";
         json["frame_limit"] = 10;
 
@@ -35,6 +36,10 @@ int main(int argc, char **argv) {
               "Input path must be relative to the config directory");
         check(run.output_video == base / "results/output.mp4", "Incorrect output path");
         check(run.frame_limit == 10, "Frame limit was ignored");
+        check(run.processing.gyroflow_smoothing, "The example must select Gyroflow Default smoothing");
+        check(run.processing.smoothness == 0.5 && run.processing.max_smoothness == 1.0 &&
+                  run.processing.alpha_0_1s == 0.1,
+              "The example must use Gyroflow Default smoothing parameters");
         check(!run.processing.optical_correction, "Optical correction must be off in the example");
         check(run.processing.output_width == 1920 && run.processing.output_height == 1080,
               "Output resolution was ignored");
@@ -51,6 +56,32 @@ int main(int argc, char **argv) {
         check(!run.profile_stabilization, "Profiling should be opt-in for existing configs");
         check(run.frame_limit == 0, "Absent frame limit must mean the whole video");
         check(!run.processing.optical_correction, "Absent optical_correction must default to off");
+
+        json.erase("smoothing_seconds");
+        json["smoothness"] = 0.65;
+        json["max_smoothness"] = 1.2;
+        json["alpha_0_1s"] = 0.08;
+        write();
+        run = eis::load_run_config(scratch);
+        check(run.processing.gyroflow_smoothing, "Gyroflow smoothing parameters did not select Gyroflow mode");
+        check(run.processing.smoothness == 0.65 && run.processing.max_smoothness == 1.2 &&
+                  run.processing.alpha_0_1s == 0.08,
+              "Gyroflow smoothing parameters were not read");
+        check(!run.processing.per_axis && run.processing.second_pass,
+              "Gyroflow Default parameters did not use their original defaults");
+
+        json.erase("smoothness");
+        json.erase("smoothness_pitch");
+        json.erase("smoothness_yaw");
+        json.erase("smoothness_roll");
+        json.erase("max_smoothness");
+        json.erase("alpha_0_1s");
+        json.erase("per_axis");
+        json.erase("second_pass");
+        json["smoothing_seconds"] = 0.15;
+        write();
+        check(!eis::load_run_config(scratch).processing.gyroflow_smoothing,
+              "Legacy smoothing_seconds must select the legacy smoother");
 
         json["optical_correction"] = true;
         write();
