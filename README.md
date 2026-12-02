@@ -13,30 +13,25 @@ ctest --test-dir build --output-on-failure
 ./build/imu_stabilizer config/gopro6_online.json
 ```
 
-输入是 GoPro HERO6 视频和同一拍摄片段的 IMU JSON。示例配置当前设为 `display`，会打开窗口预览。设为 `video` 时保存 1920×1080 H.264 到 `output_video`。`frame_limit` 设为 90 可测试前 90 帧，设为 0 会处理完整视频。输出文件已存在时程序拒绝覆盖。
+输入是 GoPro HERO6 视频和同一拍摄片段的 IMU JSON。示例配置当前设为 `output.mode=display`，会打开窗口预览。设为 `video` 时保存 1920×1080 H.264 到 `output.video`。`processing.frame_limit` 设为 90 可测试前 90 帧，设为 0 会处理完整视频。输出文件已存在时程序拒绝覆盖。
 
-要直接预览，在 `config/gopro6_online.json` 中把 `"render_mode": "video"` 改为 `"render_mode": "display"`，运行同一条命令。窗口按视频时间戳播放，按 Esc 或关闭窗口可提前结束。预览只读取输入，`output_video` 可以省略。日志中的 `Vulkan display` 给出实际使用的设备。
+要直接预览，在 `config/gopro6_online.json` 中设置 `"output": { "mode": "display" }`，运行同一条命令。窗口按视频时间戳播放，按 Esc 或关闭窗口可提前结束。预览只读取输入，`output.video` 可以省略。日志中的 `Vulkan display` 给出实际使用的设备。
 
 ## 配置
 
-| 参数 | 用途 |
+配置使用按功能分组的 JSON 对象。旧的扁平格式不再接受。
+
+| 分组 | 参数 |
 |---|---|
-| `render_mode` | `video`（默认）保存 H.264 MP4；`display` 使用 Vulkan 实时预览 |
-| `input_video` | 恒帧率、8-bit YUV420 输入 MP4 |
-| `imu_json` | 按时间戳递增的七列 IMU JSON |
-| `fps` | 输入图像的标称帧率，示例为 30 fps |
-| `imu_hz` | VQF 使用的 IMU 频率，示例为 200 Hz |
-| `delay_ms` | 每帧增稳可使用的未来 IMU 数据时间，示例为 100 ms |
-| `smoothness` | Gyroflow Default 全局平滑强度，默认 0.5 |
-| `smoothness_pitch`、`smoothness_yaw`、`smoothness_roll` | `per_axis` 为 `true` 时的轴向平滑强度，默认均为 0.5 |
-| `max_smoothness` | 低速时的平滑时间常数，默认 1.0 秒 |
-| `alpha_0_1s` | 高速时的平滑时间常数及角速度、姿态偏移曲线的平滑常数，默认 0.1 秒 |
-| `per_axis` | 是否按 pitch、yaw、roll 分别计算平滑 |
-| `second_pass` | 是否启用基于姿态偏移距离的第二轮平滑，默认开启 |
-| `optical_correction` | 默认 `false`。设为 `true` 后用相邻帧 KLT 光流辅助修正 IMU 旋转 |
-| `zoom` | 固定裁切倍率 |
-| `output_width`、`output_height` | 输出尺寸，必须为偶数 |
-| `bitrate_mbps` | 目标平均码率，示例为 24 Mbps，按 Gyroflow 的 1024² 换算 |
+| `input` | `video` 为恒帧率 8-bit YUV420 输入 MP4；`imu_json` 为递增时间戳的 IMU 样本 |
+| `output` | `mode` 选择 `video` 编码或 `display` Vulkan 预览；`video` 为输出路径；`width`、`height` 为偶数输出尺寸 |
+| `processing` | `frame_limit` 限制处理帧数，0 表示整段；`profile_stabilization` 输出各增稳阶段耗时 |
+| `timing` | `video_fps` 是输入帧率，示例为 30 fps |
+| `synchronization` | `lookahead_ms` 设置 IMU 前瞻，示例为 100 ms；`offsets_ms` 是以毫秒记录的视频与 IMU 时钟同步锚点 |
+| `imu` | `sample_rate_hz` 为 IMU 频率，示例 200 Hz；另含坐标轴、单位和陀螺仪 bias |
+| `camera` | 鱼眼镜头模型、输入尺寸、内参、畸变系数、视场限制和滚动快门读出参数 |
+| `stabilization` | `zoom`、`optical_correction` 和 Gyroflow Default `smoothing` 参数；平滑相关时间参数均以毫秒为单位 |
+| `encoding` | `bitrate_mbps` 为 H.264 目标码率，只在 `output.mode=video` 时使用 |
 
 示例输入为 2704×2028、约 66 Mbps，输出为 1920×1080。按像素数量比例估算，等效码率约为 25 Mbps，因此配置为 24 Mbps。该值保留了原片每像素大致相当的编码预算，适合作为 H.264 1080p 输出起点。编码器实际码率会随画面复杂度变化。
 
@@ -49,7 +44,7 @@ IMU JSON 每行依次为时间 ms、三轴角速度 rad/s、三轴加速度 m/s�
 ]
 ```
 
-同步按视频 PTS、IMU 时间戳及配置中的 `offsets` 完成。所有输入和输出路径相对于运行配置文件所在目录。
+同步按视频 PTS、IMU 时间戳及 `synchronization.offsets_ms` 完成。所有输入和输出路径相对于运行配置文件所在目录。
 
 ## 依赖
 
@@ -62,6 +57,6 @@ sudo apt install build-essential cmake libeigen3-dev nlohmann-json3-dev libopenc
 
 VQF 使用 `third_party/vqf` 中的在线 C++ 实现。
 
-姿态平滑移植 Gyroflow Default 的速度自适应、双向平滑和可选第二轮。在线版本保留约 `5 × max_smoothness` 的历史，并且最多读取到 `delay_ms` 截止点。Gyroflow 离线版本处理完整轨迹并使用裁切限制反馈，因此窗口边缘及高动态镜头运动下的结果仍会有差异。旧配置如果只提供 `smoothing_seconds`，继续使用原有固定时间常数平滑。
+姿态平滑移植 Gyroflow Default 的速度自适应、双向平滑和可选第二轮。在线版本保留约 `5 × max_smoothness_ms` 的历史，并且最多读取到 `synchronization.lookahead_ms` 截止点。Gyroflow 离线版本处理完整轨迹并使用裁切限制反馈，因此窗口边缘及高动态镜头运动下的结果仍会有差异。扁平配置已停用。
 
 默认构建包含 Vulkan 预览。在 Ubuntu 安装 `libvulkan-dev libsdl2-dev glslang-tools`，运行预览时需要图形会话和支持 Vulkan 呈现的驱动。只需要保存视频时，可使用 `cmake -S . -B build -DEIS_VULKAN_DISPLAY=OFF` 构建。重新启用时把该选项设为 `ON`。

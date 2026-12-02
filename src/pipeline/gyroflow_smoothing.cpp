@@ -13,8 +13,8 @@ using Q = Eigen::Quaterniond;
 using V3 = Eigen::Vector3d;
 using Factors = std::vector<V3>;
 
-double weight(double dt_ms, double tau_seconds) {
-    return -std::expm1(-dt_ms / (1000.0 * tau_seconds));
+double weight(double dt_ms, double tau_ms) {
+    return -std::expm1(-dt_ms / tau_ms);
 }
 
 Q toward(const Q &from, const Q &to, double amount) {
@@ -69,16 +69,16 @@ std::vector<Q> two_directions(const std::vector<Q> &input, const Factors &factor
     return forward;
 }
 
-void smooth_values(Factors &values, const std::vector<double> &times, double tau_seconds) {
+void smooth_values(Factors &values, const std::vector<double> &times, double tau_ms) {
     for (size_t i = 1; i < values.size(); ++i) {
-        const double alpha = weight(times[i] - times[i - 1], tau_seconds);
+        const double alpha = weight(times[i] - times[i - 1], tau_ms);
         values[i] = values[i - 1] * (1 - alpha) + values[i] * alpha;
     }
     // Match Gyroflow Default's reverse-pass seed at the first sample.
     V3 previous_value = values.front();
     for (size_t i = values.size(); i-- > 1;) {
         const size_t index = i - 1;
-        const double alpha = weight(times[index + 1] - times[index], tau_seconds);
+        const double alpha = weight(times[index + 1] - times[index], tau_ms);
         values[index] = previous_value * (1 - alpha) + values[index] * alpha;
         previous_value = values[index];
     }
@@ -109,7 +109,7 @@ AdaptiveSmoothing adaptive_factors(const std::vector<Pose> &poses, const Config 
             velocities[i].setConstant(angle * degrees_per_radian * 1000.0 / dt);
         }
     }
-    smooth_values(velocities, times, config.alpha_0_1s);
+    smooth_values(velocities, times, config.alpha_0_1s_ms);
 
     Factors ratios(count, V3::Zero());
     const double fov_ratio = diagonal_fov_ratio(config);
@@ -127,15 +127,15 @@ AdaptiveSmoothing adaptive_factors(const std::vector<Pose> &poses, const Config 
 
     Factors factors(count, V3::Ones());
     const double first_dt = times[1] - times[0];
-    const double first_slow = weight(first_dt, config.max_smoothness);
-    const double first_fast = weight(first_dt, config.alpha_0_1s);
+    const double first_slow = weight(first_dt, config.max_smoothness_ms);
+    const double first_fast = weight(first_dt, config.alpha_0_1s_ms);
     for (int axis = 0; axis < 3; ++axis)
         factors[0][axis] =
             std::min(1.0, first_slow * (1.0 - ratios[0][axis]) + first_fast * ratios[0][axis]);
     for (size_t i = 1; i < count; ++i) {
         const double dt = times[i] - times[i - 1];
-        const double slow = weight(dt, config.max_smoothness);
-        const double fast = weight(dt, config.alpha_0_1s);
+        const double slow = weight(dt, config.max_smoothness_ms);
+        const double fast = weight(dt, config.alpha_0_1s_ms);
         for (int axis = 0; axis < 3; ++axis)
             factors[i][axis] = std::min(1.0, slow * (1.0 - ratios[i][axis]) + fast * ratios[i][axis]);
     }
@@ -182,32 +182,33 @@ std::vector<Pose> smooth_gyroflow_default(const Config &config, const std::vecto
     if (poses.size() < 2)
         return poses;
 
-    const auto adaptive = adaptive_factors(poses, config, config.second_pass);
+    const auto adaptive = adaptive_factors(poses, config, config.second_pass); // 估算角速度并平滑
     const Factors &velocity_ratio = adaptive.velocity_ratio;
-    const Factors &first_factors = adaptive.factors;
-    std::vector<Q> raw;
+    const Factors &first_factors = adaptive.factors; // 根据时间戳远近配置权重
+    std::vector<Q> raw; // 归一化后的原始四元数
     raw.reserve(poses.size());
     for (const auto &pose : poses)
         raw.push_back(pose.rotation.normalized());
 
-    std::vector<Q> first_pass = two_directions(raw, first_factors, config.per_axis);
+    std::vector<Q> first_pass = two_directions(raw, first_factors, config.per_axis); // 双向滤波
 
+    // 第二轮平滑
     if (config.second_pass) {
-        Factors distances = movement_distance(poses, first_pass, config.per_axis);
-        std::vector<double> times;
+        Factors distances = movement_distance(poses, first_pass, config.per_axis); // 计算第一轮朝向转动了多少
+        std::vector<double> times; // 时间戳
         times.reserve(poses.size());
         for (const auto &pose : poses)
             times.push_back(pose.time_ms);
-        smooth_values(distances, times, config.alpha_0_1s);
+        smooth_values(distances, times, config.alpha_0_1s_ms); // 双向低通滤波
         normalize_distance(distances);
 
         Factors second_factors = first_factors;
-        for (size_t i = 0; i < poses.size(); ++i)
+        for (size_t i = 0; i < poses.size(); ++i) // 遍历每个姿态、每个分量
             for (int axis = 0; axis < 3; ++axis) {
                 const double dt = i == 0 ? poses[1].time_ms - poses[0].time_ms
                                           : poses[i].time_ms - poses[i - 1].time_ms;
-                const double slow = weight(dt, config.max_smoothness);
-                const double fast = weight(dt, config.alpha_0_1s);
+                const double slow = weight(dt, config.max_smoothness_ms); // 慢跟随权重
+                const double fast = weight(dt, config.alpha_0_1s_ms); // 快跟随权重
                 const double amount = velocity_ratio[i][axis] * distances[i][axis];
                 second_factors[i][axis] = std::min(1.0, slow * (1 - amount) + fast * amount);
             }

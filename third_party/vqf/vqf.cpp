@@ -8,6 +8,7 @@
 #include <limits>
 #include <cmath>
 #include <assert.h>
+#include <iostream>
 
 #define EPS std::numeric_limits<vqf_real_t>::epsilon()
 #define NaN std::numeric_limits<vqf_real_t>::quiet_NaN()
@@ -76,16 +77,16 @@ void VQF::updateGyr(const vqf_real_t gyr[3])
     // rest detection
     if (params.restBiasEstEnabled || params.magDistRejectionEnabled) {
         filterVec(gyr, 3, params.restFilterTau, coeffs.gyrTs, coeffs.restGyrLpB, coeffs.restGyrLpA,
-                  state.restGyrLpState, state.restLastGyrLp);
+                  state.restGyrLpState, state.restLastGyrLp); // 低通滤波
 
         state.restLastSquaredDeviations[0] = square(gyr[0] - state.restLastGyrLp[0])
                 + square(gyr[1] - state.restLastGyrLp[1]) + square(gyr[2] - state.restLastGyrLp[2]);
 
-        vqf_real_t biasClip = params.biasClip*vqf_real_t(PI/180.0);
-        if (state.restLastSquaredDeviations[0] >= square(params.restThGyr*vqf_real_t(PI/180.0))
+        vqf_real_t biasClip = params.biasClip*vqf_real_t(PI/180.0); // 转换为角速度
+        if (state.restLastSquaredDeviations[0] >= square(params.restThGyr*vqf_real_t(PI/180.0)) // 三轴角速度超过阈值
                 || std::fabs(state.restLastGyrLp[0]) > biasClip || std::fabs(state.restLastGyrLp[1]) > biasClip
                 || std::fabs(state.restLastGyrLp[2]) > biasClip) {
-            state.restT = 0.0;
+            state.restT = 0.0; // 静止计时清零
             state.restDetected = false;
         }
     }
@@ -94,13 +95,13 @@ void VQF::updateGyr(const vqf_real_t gyr[3])
     vqf_real_t gyrNoBias[3] = {gyr[0]-state.bias[0], gyr[1]-state.bias[1], gyr[2]-state.bias[2]};
 
     // gyroscope prediction step
-    vqf_real_t gyrNorm = norm(gyrNoBias, 3);
-    vqf_real_t angle = gyrNorm * coeffs.gyrTs;
+    vqf_real_t gyrNorm = norm(gyrNoBias, 3); // 模值
+    vqf_real_t angle = gyrNorm * coeffs.gyrTs; // 转动角度
     if (gyrNorm > EPS) {
         vqf_real_t c = std::cos(angle/2);
         vqf_real_t s = std::sin(angle/2)/gyrNorm;
-        vqf_real_t gyrStepQuat[4] = {c, s*gyrNoBias[0], s*gyrNoBias[1], s*gyrNoBias[2]};
-        quatMultiply(state.gyrQuat, gyrStepQuat, state.gyrQuat);
+        vqf_real_t gyrStepQuat[4] = {c, s*gyrNoBias[0], s*gyrNoBias[1], s*gyrNoBias[2]}; // 增量四元数
+        quatMultiply(state.gyrQuat, gyrStepQuat, state.gyrQuat); // 得到最新四元数并归一化
         normalize(state.gyrQuat, 4);
     }
 }
@@ -124,7 +125,7 @@ void VQF::updateAcc(const vqf_real_t acc[3])
             state.restT = 0.0;
             state.restDetected = false;
         } else {
-            state.restT += coeffs.accTs;
+            state.restT += coeffs.accTs; // 静止时间
             if (state.restT >= params.restMinT) {
                 state.restDetected = true;
             }
@@ -134,15 +135,15 @@ void VQF::updateAcc(const vqf_real_t acc[3])
     vqf_real_t accEarth[3];
 
     // filter acc in inertial frame
-    quatRotate(state.gyrQuat, acc, accEarth);
+    quatRotate(state.gyrQuat, acc, accEarth); // 旋转以方便滤波
     filterVec(accEarth, 3, params.tauAcc, coeffs.accTs, coeffs.accLpB, coeffs.accLpA, state.accLpState, state.lastAccLp);
 
     // transform to 6D earth frame and normalize
-    quatRotate(state.accQuat, state.lastAccLp, accEarth);
+    quatRotate(state.accQuat, state.lastAccLp, accEarth); // 恢复
     normalize(accEarth, 3);
 
     // inclination correction
-    vqf_real_t accCorrQuat[4];
+    vqf_real_t accCorrQuat[4]; // 修正四元数
     vqf_real_t q_w = std::sqrt((accEarth[2]+1)/2);
     if (q_w > vqf_real_t(1e-6)) {
         accCorrQuat[0] = q_w;
@@ -156,7 +157,7 @@ void VQF::updateAcc(const vqf_real_t acc[3])
         accCorrQuat[2] = 0;
         accCorrQuat[3] = 0;
     }
-    quatMultiply(accCorrQuat, state.accQuat, state.accQuat);
+    quatMultiply(accCorrQuat, state.accQuat, state.accQuat); // 修正
     normalize(state.accQuat, 4);
 
     // calculate correction angular rate to facilitate debugging

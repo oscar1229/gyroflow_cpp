@@ -25,7 +25,7 @@ private:
 
     const Config &config_;
     VQF filter_;
-    std::vector<Pose> poses_, smoothed_;
+    std::vector<Pose> poses_;
 };
 
 } // namespace eis
