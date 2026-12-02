@@ -251,7 +251,7 @@ int render_yuv(const RunConfig &run) {
 
         StageTimes frame_times;
         auto *times = run.profile_stabilization ? &frame_times : nullptr; // 计时
-        auto target_rotation = online.prepare_frame(t, imu, times); // t:当前时间，从imu中读取范围内数据，得到增稳后的目标相机朝向
+        auto target_rotation = online.prepare_frame(t, imu, times); // 得到t时刻期望的朝向
         const auto &poses = online.poses(); // 实际相机姿态
         // 光学校正，默认false
         if (c.optical_correction) {
@@ -276,7 +276,7 @@ int render_yuv(const RunConfig &run) {
         std::vector<Eigen::Matrix3d> rows;
         {
             StageTimer timer(times, Stage::Rows);
-            rows = rolling_shutter_matrices(c, poses, t, target_rotation); // 快门校正，计算补偿方法
+            rows = rolling_shutter_matrices(c, poses, t, target_rotation); // 快门校正，计算每行旋转矩阵
         }
         if (writer) {
             writer->write(c, *r.source, rows, frames, times);

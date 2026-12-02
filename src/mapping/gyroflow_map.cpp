@@ -29,16 +29,15 @@ std::vector<M> rolling_shutter_matrices(const Config &c, const std::vector<Pose>
     if (poses.empty())
         return {M::Identity()};
 
-    const Q left = target.conjugate();
+    const Q left = target.conjugate(); // 单位四元数 共轭=逆
     int count = c.readout_ms > 0 ? c.input_height : 1;
 
     std::vector<M> rows;
     rows.reserve(count);
     for (int y = 0; y < count; ++y) {
-        double time = t - c.readout_ms / 2 + c.readout_ms * y / c.input_height;
-        Q q = left * at_video(poses, c, time);
-        // Kernel matrices are f32 in Gyroflow, even with f64 trajectory estimation.
-        rows.push_back(q.toRotationMatrix().transpose().cast<float>().cast<double>());
+        double time = t - c.readout_ms / 2 + c.readout_ms * y / c.input_height; // 该行的曝光时间
+        Q q = left * at_video(poses, c, time); // 相对旋转矩阵
+        rows.push_back(q.toRotationMatrix().transpose());
     }
     return rows;
 }
