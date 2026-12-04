@@ -88,4 +88,51 @@ double AdaptiveZoom::update(const std::vector<Eigen::Matrix3d> &rows, double tim
     return fast_fov_;
 }
 
+double AdaptiveZoom::update_with_pose(std::vector<Eigen::Matrix3d> &rows, double time_ms) {
+    if (fast_fov_ == 0 || config_.zoom_step_percent == 0 || config_.adaptive_zoom_window_ms == 0)
+        return update(rows, time_ms);
+
+    const double dt = std::max(0.0, time_ms - previous_ms_);
+    const double step = std::pow(1 + config_.zoom_step_percent / 100, dt * 30 / 1000);
+    const double wanted = std::max(1 / config_.zoom, fast_fov_ / step);
+    const double margin = 6 / std::min(double(config_.input_width), virtual_height(config_));
+    const auto identity = Eigen::Quaterniond::Identity();
+    auto released = target_offset_.slerp(-std::expm1(-dt / 200), identity);
+    if (released.angularDistance(identity) < 1e-7) {
+        released = identity;
+        if (fits(config_, rows, wanted + margin)) {
+            target_offset_ = identity;
+            return update(rows, time_ms);
+        }
+    }
+
+    // Every row maps target-camera rays to source-camera rays. Postmultiply by
+    // the same target adjustment so the existing rolling-shutter correction is preserved.
+    std::vector<Eigen::Matrix3d> adjusted(rows.size());
+    auto apply = [&](const Eigen::Quaterniond &offset) {
+        const Eigen::Matrix3d rotation = offset.toRotationMatrix();
+        for (size_t i = 0; i < rows.size(); ++i)
+            adjusted[i].noalias() = rows[i] * rotation;
+    };
+
+    apply(released);
+    target_offset_ = released;
+    if (!fits(config_, adjusted, wanted + margin)) {
+        const Eigen::Quaterniond center(rows[rows.size() / 2].transpose());
+        double low = 0, high = 1;
+        for (int i = 0; i < 10; ++i) {
+            const double mid = (low + high) / 2;
+            apply(released.slerp(mid, center));
+            if (fits(config_, adjusted, wanted + margin))
+                high = mid;
+            else
+                low = mid;
+        }
+        target_offset_ = released.slerp(high, center);
+        apply(target_offset_);
+    }
+    rows.swap(adjusted);
+    return update(rows, time_ms);
+}
+
 } // namespace eis
