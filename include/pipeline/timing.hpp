@@ -9,7 +9,9 @@
 namespace eis {
 
 enum class Stage : std::size_t {
-    Imu, Fusion, Smoothing, Optical, Rows, Map, Sampling, GpuRemap, Count
+    Imu, Fusion, Smoothing, Optical, Rows, Map, Sampling, GpuRemap, GpuFence,
+    Demux, DecodeSend, DecodeReceive, PreviousFence, UploadY, UploadUV, UploadRows, TextureTransfer, Pace, Acquire, Present,
+    EncodeSend, EncodeReceive, Mux, Finalize, Count
 };
 
 struct StageTimes {
@@ -18,7 +20,7 @@ struct StageTimes {
     double &operator[](Stage stage) { return ms[static_cast<std::size_t>(stage)]; }
 
     void add(const StageTimes &frame);
-    void report(std::ostream &out, int frames, bool optical, bool display, bool gpu_timed) const;
+    void report(std::ostream &out, int frames, bool optical, bool display, int gpu_timed_frames, double loop_ms) const;
 };
 
 // A null destination (profiling off) also skips both clock reads.
@@ -43,5 +45,12 @@ private:
     Stage stage_;
     Clock::time_point start_;
 };
+
+// Time host calls, including calls that return EAGAIN or EOF.
+template <class F>
+decltype(auto) timed(StageTimes *times, Stage stage, F &&call) {
+    StageTimer timer(times, stage);
+    return call();
+}
 
 } // namespace eis

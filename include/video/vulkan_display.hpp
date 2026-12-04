@@ -9,14 +9,23 @@ struct AVFrame;
 
 namespace eis {
 
+struct StageTimes;
+
+struct RemapTiming {
+    double fence_ms = 0; // Isolated warp submission, measured by the host.
+    std::optional<double> device_ms;
+};
+
 class VulkanDisplay {
 public:
     explicit VulkanDisplay(const Config &config, bool profile = false);
     ~VulkanDisplay();
 
+    // Device-level capability. Individual DRM frames may still require a CPU upload.
+    bool supports_dma_buf() const;
     bool is_open();
     bool present(const AVFrame &source, const std::vector<Eigen::Matrix3d> &rows, double fov, double pts_ms,
-                 std::optional<double> &remap_ms);
+                 RemapTiming &timing, StageTimes *times);
 
 private:
     struct Impl;

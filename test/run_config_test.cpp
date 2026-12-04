@@ -62,21 +62,29 @@ int main(int argc, char **argv) {
         json["input"]["video"] = (base / "absolute.mp4").string();
         json["processing"].erase("frame_limit");
         json["processing"].erase("profile_stabilization");
+        json["processing"].erase("zero_copy");
+        json["processing"].erase("hardware_decode");
         json["stabilization"].erase("optical_correction");
         write();
         run = eis::load_run_config(scratch);
         check(run.input_video == base / "absolute.mp4", "Absolute input path changed");
         check(run.frame_limit == 0, "Absent frame_limit must mean the whole video");
+        check(run.zero_copy, "Absent zero_copy must prefer DMA-BUF");
+        check(run.hardware_decode, "Absent hardware_decode must prefer hardware");
         check(!run.profile_stabilization, "Absent profiling option must default off");
         check(!run.processing.optical_correction, "Absent optical correction must default off");
 
         json["output"]["mode"] = "display";
         json["output"].erase("video");
         json["processing"]["profile_stabilization"] = true;
+        json["processing"]["zero_copy"] = false;
+        json["processing"]["hardware_decode"] = false;
         write();
         run = eis::load_run_config(scratch);
         check(run.render_mode == eis::RenderMode::Display && run.output_video.empty(),
               "Display mode must not require an output video path");
+        check(!run.zero_copy, "zero_copy override ignored");
+        check(!run.hardware_decode, "Software decode override was ignored");
         check(run.profile_stabilization, "Profiling option was ignored");
 
         auto invalid = json;

@@ -13,9 +13,9 @@ ctest --test-dir build --output-on-failure
 ./build/imu_stabilizer config/gopro6_online.json
 ```
 
-输入是 GoPro HERO6 视频和同一拍摄片段的 IMU JSON。示例配置当前设为 `output.mode=display`，会打开窗口预览。设为 `video` 时保存 1920×1080 H.264 到 `output.video`。`processing.frame_limit` 设为 90 可测试前 90 帧，设为 0 会处理完整视频。输出文件已存在时程序拒绝覆盖。
+输入是 GoPro HERO6 视频和同一拍摄片段的 IMU JSON。`output.mode=display` 会打开窗口预览。设为 `video` 时保存 1920×1080 H.264 到 `output.video`。`processing.frame_limit` 设为 90 可测试前 90 帧，设为 0 会处理完整视频。输出文件已存在时程序拒绝覆盖。
 
-要直接预览，在 `config/gopro6_online.json` 中设置 `"output": { "mode": "display" }`，运行同一条命令。窗口按视频时间戳播放，按 Esc 或关闭窗口可提前结束。预览只读取输入，`output.video` 可以省略。日志中的 `Vulkan display` 给出实际使用的设备。
+要直接预览，在 `config/gopro6_online.json` 中设置 `"output": { "mode": "display" }`，运行同一条命令。窗口按视频时间戳播放，按 Esc 或关闭窗口可提前结束。预览只读取输入，`output.video` 可以省略。日志中的 `Decoder` 和 `Vulkan display` 给出实际使用的解码器和显示设备。H.264 预览在 SpacemiT 平台优先尝试 FFmpeg 的 `h264_stcodec`；未安装或无法打开时使用软件解码。如需对照，可设置 `processing.hardware_decode=false`。进度日志每满 30 帧显示这 30 帧的实际 FPS，包含解码、增稳和显示等待，不含初始化；不要用各增稳阶段的耗时之和推算播放帧率。
 
 ## 配置
 
@@ -59,4 +59,6 @@ VQF 使用 `third_party/vqf` 中的在线 C++ 实现。
 
 姿态平滑移植 Gyroflow Default 的速度自适应、双向平滑和可选第二轮。在线版本保留约 `5 × max_smoothness_ms` 的历史，并且最多读取到 `synchronization.lookahead_ms` 截止点。Gyroflow 离线版本处理完整轨迹并使用裁切限制反馈，因此窗口边缘及高动态镜头运动下的结果仍会有差异。扁平配置已停用。
 
-默认构建包含 Vulkan 预览。在 Ubuntu 安装 `libvulkan-dev libsdl2-dev glslang-tools`，运行预览时需要图形会话和支持 Vulkan 呈现的驱动。只需要保存视频时，可使用 `cmake -S . -B build -DEIS_VULKAN_DISPLAY=OFF` 构建。重新启用时把该选项设为 `ON`。
+Linux x86/x86_64 全新构建默认不启用 Vulkan。按上面的命令编译，使用 `output.mode=video` 即可在无显示器的机器上生成增稳 MP4；无需 SpacemiT SDK、GPU 或 SDL。软件解码、姿态估计、滚动快门校正和 CPU Lanczos4 重采样均保留。若复用旧构建目录，请显式设置 `-DEIS_VULKAN_DISPLAY=OFF`。
+
+RISC-V 默认构建包含 Vulkan 预览；x86 也可用 `-DEIS_VULKAN_DISPLAY=ON` 显式启用。在 Ubuntu 安装 `libvulkan-dev libsdl2-dev glslang-tools`，运行预览时需要图形会话和支持 Vulkan 呈现的驱动。只需要保存视频时，可使用 `cmake -S . -B build -DEIS_VULKAN_DISPLAY=OFF` 构建。重新启用时把该选项设为 `ON`。
