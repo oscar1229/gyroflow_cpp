@@ -101,6 +101,8 @@ Config parse_config(const nlohmann::json &j) {
     c.zoom = number(stabilization.at("zoom"));
     c.adaptive_zoom_window_ms = number(stabilization.value("adaptive_zoom_window_ms", nlohmann::json(0)));
     require(c.adaptive_zoom_window_ms >= 0, "Adaptive zoom window must be non-negative");
+    c.zoom_step_percent = number(stabilization.value("zoom_step_percent", nlohmann::json(0)));
+    require(c.zoom_step_percent >= 0, "Zoom step must be non-negative");
     c.field_limit = number(camera.at("field_limit"));
     require(c.readout_ms >= 0 && c.readout_ms < 100, "Readout must be in [0, 100) ms");
     require(c.smoothness >= 0.001 && c.smoothness <= 1 && c.smoothness_pitch >= 0.001 &&

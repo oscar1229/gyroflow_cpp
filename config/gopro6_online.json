@@ -55,6 +55,7 @@
   "stabilization": {
     "zoom": 1.3,
     "adaptive_zoom_window_ms": 4000,
+    "zoom_step_percent": 3,
     "optical_correction": false,
     "smoothing": {
       "algorithm": "gyroflow_default",

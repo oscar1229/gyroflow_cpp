@@ -20,6 +20,21 @@ int main(int argc, char **argv) {
         if (!(wide > 1 && narrow >= 1/config.zoom && narrow < wide && narrow < opening && opening < wide))
             throw std::runtime_error("Expected wider static FOV, immediate contraction and gradual release");
 
+        config.zoom_step_percent = 3;
+        eis::AdaptiveZoom joint(config);
+        auto rows = still;
+        const double start = joint.update_with_pose(rows, 0);
+        if (rows != still)
+            throw std::runtime_error("First frame orientation changed");
+        rows = turned;
+        const double limited = joint.update_with_pose(rows, 1000.0 / 30);
+        if (start / limited > 1.031 || rows[0].isApprox(turned[0]))
+            throw std::runtime_error("Expected pose feedback to reduce the zoom step");
+        rows = still;
+        joint.update_with_pose(rows, 2000.0 / 30);
+        if (rows[0].isApprox(still[0]))
+            throw std::runtime_error("Pose correction snapped back in one frame");
+
         config.adaptive_zoom_window_ms = 0;
         eis::AdaptiveZoom fixed(config);
         if (fixed.update(still, 0) != 1/config.zoom || fixed.update(turned, 33) != 1/config.zoom)
