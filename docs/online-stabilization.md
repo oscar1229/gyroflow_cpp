@@ -27,7 +27,8 @@ cmake --build build -j 4
 | `stabilization.smoothing.per_axis` | `false` | 是否分别平滑 pitch、yaw、roll |
 | `stabilization.smoothing.second_pass` | `true` | 是否按原始与首轮平滑姿态距离执行第二轮平滑 |
 | `stabilization.optical_correction` | `false` | 设为 `true` 后启用相邻帧 KLT 光流修正 |
-| `stabilization.zoom` | 1.3 | 固定裁切倍率，用于给视野补偿留出余量 |
+| `stabilization.zoom` | 1.3 | 动态裁切的最大放大倍率，对应原版工程的 `max_zoom = 130`（百分比）；关闭动态裁切时为固定倍率 |
+| `stabilization.adaptive_zoom_window_ms` | 4000 | 动态裁切放宽视场的时间常数，单位 ms。设为 0 或省略时使用固定倍率 |
 | `encoding.bitrate_mbps` | 24 | H.264 目标平均码率，按 1024² 换算 |
 
 示例原片为 2704×2028、约 66 Mbps，缩至 1920×1080 后像素数量约为原来的 37.8%。按像素比例估算得到约 25 Mbps，因此采用 24 Mbps 作为清晰度与文件大小的折中起点。编码器实际输出码率会随画面复杂度变化。旧的 `gopro6_online.mp4` 是 960×540、约 10 Mbps 的测试成片，不代表当前配置。
@@ -55,7 +56,9 @@ GoPro 示例的 IMU 实际间隔约 5.027 ms，因此定位样本时使用这些
 3. 顺序读取截止点以内的样本。读取器预读下一条的时间戳，将六轴读数留到截止点覆盖该条时解析。[JSON 读取器](../src/input/imu_json.cpp)
 4. 每条新样本只送入在线 VQF 一次，得到实际姿态。Gyroflow Default 模式在保留的历史和前瞻窗口内按角速度调整平滑权重，执行正向与反向姿态平滑，并可按原始/平滑轨迹距离再平滑一轮。
 5. 开启光学修正时，用上一帧和当前帧的亮度图估计帧间旋转，把视觉和 IMU 的旋转差用于修正当前帧映射。[光学修正](../src/motion/optical_correction.cpp)
-6. 根据目标姿态和各行曝光时刻生成滚动快门旋转矩阵。两种输出共用这些矩阵、鱼眼标定和固定裁切比例。[映射器](../src/mapping/gyroflow_map.cpp)
+6. 根据目标姿态和各行曝光时刻生成滚动快门旋转矩阵。在当前帧输出矩形的四边取样，用这些矩阵和鱼眼模型反查输入坐标，搜索可覆盖的最大居中视场，预留与原版相同的 3 像素边缘余量。视场可以大于标称值 1，以利用鱼眼解畸变后的有效范围。覆盖不足时立即收紧，范围变宽时通过 4000 ms 和 200 ms 两级包络滤波逐渐放开。Vulkan 显示和 MP4 保存共用每帧的结果。[动态裁切](../src/mapping/adaptive_zoom.cpp)
+
+原版对全片的视场曲线做双向包络滤波，并可在触及缩放限制时迭代减弱姿态平滑。在线裁切只沿时间正向更新，不增加 IMU 前瞻；若所需放大超过配置上限，达到上限后仍可能出现边缘空白。
 
 ### 输出到窗口或 MP4
 

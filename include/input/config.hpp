@@ -18,6 +18,7 @@ struct Config {
     double fx, fy, cx, cy;
     std::array<double, 4> distortion;
     double readout_ms, zoom;
+    double adaptive_zoom_window_ms = 0;
     double smoothness = 0.5;
     double smoothness_pitch = 0.5;
     double smoothness_yaw = 0.5;

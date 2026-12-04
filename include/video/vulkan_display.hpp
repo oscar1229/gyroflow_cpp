@@ -15,7 +15,7 @@ public:
     ~VulkanDisplay();
 
     bool is_open();
-    bool present(const AVFrame &source, const std::vector<Eigen::Matrix3d> &rows, double pts_ms,
+    bool present(const AVFrame &source, const std::vector<Eigen::Matrix3d> &rows, double fov, double pts_ms,
                  std::optional<double> &remap_ms);
 
 private:

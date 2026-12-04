@@ -30,7 +30,7 @@ void StageTimes::report(std::ostream &out, int frames, bool optical, bool displa
     print(Stage::Smoothing, "Trajectory smoothing and interpolation");
     if (optical)
         print(Stage::Optical, "Optical correction");
-    print(Stage::Rows, "Rolling-shutter matrices");
+    print(Stage::Rows, "Rolling-shutter matrices and crop");
     if (!display) {
         print(Stage::Map, "CPU fisheye mapping");
         print(Stage::Sampling, "CPU Lanczos4 resampling");

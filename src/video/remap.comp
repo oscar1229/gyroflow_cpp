@@ -14,7 +14,7 @@ layout(push_constant) uniform Frame {
     ivec2 surfaceSize;
     vec2 outputSize;
     float virtualHeight;
-    float zoom;
+    float fov;
     vec4 lens; // fx, fy, cx, cy
     vec4 distortion;
     float fieldLimit;
@@ -62,7 +62,7 @@ vec3 warp(ivec2 dst) {
     vec2 outPixel = (vec2(dst) + 0.5 - origin) / scale - 0.5;
     if (all(greaterThanEqual(outPixel, vec2(-0.5))) && all(lessThan(outPixel, p.outputSize - 0.5))) {
         vec2 sensor = vec2(p.inputSize.x, p.virtualHeight);
-        vec3 ray = vec3((outPixel / p.outputSize - 0.5) * sensor / (p.zoom * p.lens.xy), 1);
+        vec3 ray = vec3((outPixel / p.outputSize - 0.5) * sensor * p.fov / p.lens.xy, 1);
         vec2 middle = project(ray, p.rowCount / 2);
         int row = clamp(int(floor(middle.y + 0.5)), 0, p.rowCount - 1);
         vec2 src = project(ray, row);

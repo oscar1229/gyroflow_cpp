@@ -20,6 +20,7 @@ add_library(stabilizer
     src/motion/optical_correction.cpp
     src/lens/fisheye.cpp
     src/mapping/rolling_shutter.cpp
+    src/mapping/adaptive_zoom.cpp
     src/mapping/gyroflow_map.cpp
     src/sampling/lanczos4.cpp
     src/pipeline/online_stabilizer.cpp
@@ -56,6 +57,10 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(adaptive_zoom_test test/adaptive_zoom_test.cpp)
+    target_link_libraries(adaptive_zoom_test PRIVATE stabilizer)
+    add_test(NAME adaptive_zoom COMMAND adaptive_zoom_test "${CMAKE_CURRENT_SOURCE_DIR}/config/gopro6_online.json")
+
     add_executable(optical_correction_test test/optical_correction_test.cpp)
     target_link_libraries(optical_correction_test PRIVATE stabilizer)
     add_test(NAME optical_correction COMMAND optical_correction_test)
