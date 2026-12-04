@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Linux x86 CPU stabilization
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install portable build and video dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ pkg-config libeigen3-dev nlohmann-json3-dev libopencv-dev libavcodec-dev libavformat-dev libavutil-dev ffmpeg jq
+      - name: Build the default x86 backend
+        run: |
+          cmake -S . -B build
+          grep -Fx 'EIS_VULKAN_DISPLAY:BOOL=OFF' build/CMakeCache.txt
+          cmake --build build -j2
+      - name: Check motion and configuration tests
+        run: ctest --test-dir build --output-on-failure -R '^(adaptive_zoom|optical_correction|online_lookahead|gyroflow_smoothing|run_config)$'
+      - name: Render and decode a stabilized clip without GPU or sample footage
+        run: |
+          ffmpeg -v error -f lavfi -i testsrc2=size=2704x2028:rate=30 -frames:v 8 -c:v libx264 -preset ultrafast "$RUNNER_TEMP/input.mp4"
+          jq --arg tmp "$RUNNER_TEMP" --arg imu "$PWD/data/gopro6_imu_reference.json" '
+            .input.video=($tmp+"/input.mp4") | .input.imu_json=$imu |
+            .output={mode:"video", video:($tmp+"/out.mp4"), width:320, height:180} |
+            .processing.frame_limit=8' config/gopro6_online.json > "$RUNNER_TEMP/run.json"
+          ./build/imu_stabilizer "$RUNNER_TEMP/run.json"
+          ffprobe -v error -select_streams v:0 -count_frames -show_streams -of json "$RUNNER_TEMP/out.mp4" |
+            jq -e '.streams[0] | .codec_name=="h264" and .width==320 and .height==180 and .nb_read_frames=="8"'

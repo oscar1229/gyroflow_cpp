@@ -152,6 +152,8 @@ RunConfig load_run_config(const std::filesystem::path &path) {
     const auto &processing = section(j, "processing");
     RunConfig run;
     run.profile_stabilization = processing.value("profile_stabilization", false);
+    run.zero_copy = processing.value("zero_copy", true);
+    run.hardware_decode = processing.value("hardware_decode", true);
     run.input_video = resolve(input, "video", "input.video");
     const auto mode_value = output.at("mode");
     require(mode_value.is_string(), "output.mode must be a string");

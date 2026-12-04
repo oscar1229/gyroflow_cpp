@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "video/video.hpp"
+#include <chrono>
+#include <iomanip>
 #include <iostream>
 #include <stdexcept>
 
@@ -10,6 +12,7 @@ int main(int argc, char **argv) {
             return 2;
         }
 
+        const auto start = std::chrono::steady_clock::now();
         auto run = eis::load_run_config(argv[1]);
         const auto &config = run.processing;
         const auto &output = run.output_video;
@@ -27,7 +30,17 @@ int main(int argc, char **argv) {
         std::cerr << "IMU: " << run.imu_json << "\nNominal input rates: " << config.fps
                   << " fps, " << config.imu_hz << " Hz; lookahead: " << config.delay_ms << " ms\n";
 
-        return eis::render_yuv(run);
+        const auto result = eis::render_yuv(run);
+        const auto end = std::chrono::steady_clock::now();
+        const int frames = result.frames;
+        if (frames > 0 && run.profile_stabilization) {
+            using Ms = std::chrono::duration<double, std::milli>;
+            std::cerr << std::fixed << std::setprecision(3)
+                      << "Run wall time: init " << Ms(result.loop_start - start).count()
+                      << " ms + processing " << Ms(result.loop_end - result.loop_start).count()
+                      << " ms + reporting/teardown " << Ms(end - result.loop_end).count() << " ms\n";
+        }
+        return 0;
     } catch (const std::exception &error) {
         std::cerr << "Error: " << error.what() << '\n';
         return 1;

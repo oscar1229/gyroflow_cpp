@@ -4,10 +4,19 @@
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(std430, binding = 0) readonly buffer Source { uint bytes4[]; };
 layout(std430, binding = 1) readonly buffer Rotations { vec4 axes[]; };
+#ifdef DIRECT_OUTPUT
+layout(set = 1, binding = 0, rgba8) writeonly uniform image2D displayImage;
+#else
 layout(std430, binding = 2) writeonly buffer Display { uint rgba[]; };
+#endif
 // Profiling separates the two operations so the device clock can bracket just the warp.
 layout(constant_id = 0) const int pass = 0; // 0 = fused, 1 = warp, 2 = display conversion
 layout(std430, binding = 3) buffer Intermediate { vec4 sampledYuv[]; };
+
+#ifdef TEXTURE_NV12
+layout(binding = 4) uniform sampler2D yImage;
+layout(binding = 5) uniform sampler2D uvImage;
+#endif
 
 layout(push_constant) uniform Frame {
     ivec2 inputSize;
@@ -22,6 +31,7 @@ layout(push_constant) uniform Frame {
     int bgra;
     int fullRange;
     vec2 krKb;
+    int nv12;
 } p;
 
 vec2 project(vec3 ray, int row) {
@@ -39,20 +49,51 @@ vec2 project(vec3 ray, int row) {
     return p.lens.zw + p.lens.xy * (td / r) * v.xy;
 }
 
+// Linear external images expose four consecutive decoder bytes per RGBA texel.
+#ifdef DMA_ATLAS
+layout(binding = 6) uniform sampler2D dmaAtlas;
+uint sourceWord(uint word) {
+    return packUnorm4x8(texelFetch(dmaAtlas, ivec2(word & 1023u, word >> 10u), 0));
+}
+#else
+uint sourceWord(uint word) { return bytes4[word]; }
+#endif
+
 float pixel(int start, ivec2 size, ivec2 pos, float border) {
     if (any(lessThan(pos, ivec2(0))) || any(greaterThanEqual(pos, size)))
         return border;
     int i = start + pos.y * size.x + pos.x;
-    return float((bytes4[i / 4] >> (8 * (i & 3))) & 255u);
+    return float((sourceWord(uint(i) >> 2u) >> (8 * (i & 3))) & 255u);
 }
 
-float bilinear(int start, ivec2 size, vec2 pos, float border) {
-    ivec2 corner = ivec2(floor(pos));
-    vec2 f = fract(pos);
+// The caller guarantees both bytes are on the same plane row. Plane and
+// row starts need not be word-aligned (notably for odd-sized YUV420).
+vec2 adjacent(uint i) {
+    uint word = sourceWord(i >> 2u);
+    uint lane = i & 3u;
+    uint pair = word >> (8u * lane);
+    if (lane == 3u)
+        pair |= sourceWord((i >> 2u) + 1u) << 8u;
+    return vec2(pair & 255u, (pair >> 8u) & 255u);
+}
+
+float bilinear(int start, ivec2 size, ivec2 corner, vec2 f, float border) {
+    if (all(lessThan(uvec2(corner), uvec2(size - 1)))) {
+        uint i = uint(start + corner.y * size.x + corner.x);
+        vec2 top = adjacent(i);
+        vec2 bottom = adjacent(i + uint(size.x));
+        return mix(mix(top.x, top.y, f.x), mix(bottom.x, bottom.y, f.x), f.y);
+    }
+    // A footprint straddling the edge mixes valid taps with border taps.
     float top = mix(pixel(start, size, corner, border), pixel(start, size, corner + ivec2(1, 0), border), f.x);
     float bottom = mix(pixel(start, size, corner + ivec2(0, 1), border),
                        pixel(start, size, corner + ivec2(1), border), f.x);
     return mix(top, bottom, f.y);
+}
+
+vec2 uvTap(int start, ivec2 size, ivec2 pos) {
+    if (any(greaterThanEqual(uvec2(pos), uvec2(size)))) return vec2(128);
+    return adjacent(uint(start + 2 * (pos.y * size.x + pos.x)));
 }
 
 vec3 warp(ivec2 dst) {
@@ -68,12 +109,31 @@ vec3 warp(ivec2 dst) {
         vec2 src = project(ray, row);
 
         ivec2 chromaSize = (p.inputSize + 1) / 2;
+#ifdef TEXTURE_NV12
+        // Texel centres match the buffer sampler's integer pixel coordinates.
+        vec2 uvPos = src * 0.5;
+        float y = textureLod(yImage, (src + 0.5) / vec2(p.inputSize), 0).r * 255.0;
+        vec2 chroma = textureLod(uvImage, (uvPos + 0.5) / vec2(chromaSize), 0).rg * 255.0;
+        // Clamp-to-edge sampling, then mix the missing footprint with Y=0/UV=128.
+        vec2 yw = clamp(min(src + 1.0, vec2(p.inputSize) - src), 0.0, 1.0);
+        vec2 cw = clamp(min(uvPos + 1.0, vec2(chromaSize) - uvPos), 0.0, 1.0);
+        return vec3(y * yw.x * yw.y, (chroma - 128.0) * cw.x * cw.y);
+#else
         int uStart = p.inputSize.x * p.inputSize.y;
         int vStart = uStart + chromaSize.x * chromaSize.y;
-        float y = bilinear(0, p.inputSize, src, 0);
-        float cb = bilinear(uStart, chromaSize, src / 2, 128) - 128;
-        float cr = bilinear(vStart, chromaSize, src / 2, 128) - 128;
+        vec2 uv = src / 2;
+        ivec2 uvCorner = ivec2(floor(uv));
+        vec2 uvFrac = fract(uv);
+        float y = bilinear(0, p.inputSize, ivec2(floor(src)), fract(src), 0);
+        if (p.nv12 != 0) {
+            vec2 top = mix(uvTap(uStart, chromaSize, uvCorner), uvTap(uStart, chromaSize, uvCorner + ivec2(1,0)), uvFrac.x);
+            vec2 bottom = mix(uvTap(uStart, chromaSize, uvCorner + ivec2(0,1)), uvTap(uStart, chromaSize, uvCorner + ivec2(1)), uvFrac.x);
+            return vec3(y, mix(top, bottom, uvFrac.y) - 128);
+        }
+        float cb = bilinear(uStart, chromaSize, uvCorner, uvFrac, 128) - 128;
+        float cr = bilinear(vStart, chromaSize, uvCorner, uvFrac, 128) - 128;
         return vec3(y, cb, cr);
+#endif
     }
     return vec3(p.fullRange != 0 ? 0 : 16, 0, 0);
 }
@@ -100,5 +160,10 @@ void main() {
     rgb.r = y + 2 * (1 - kr) * uv.y;
     rgb.b = y + 2 * (1 - kb) * uv.x;
     rgb.g = (y - kr * rgb.r - kb * rgb.b) / (1 - kr - kb);
+#ifdef DIRECT_OUTPUT
+    // rgb already contains video code values. UNORM quantizes, without an sRGB encode.
+    imageStore(displayImage, dst, vec4(rgb, 1.0));
+#else
     rgba[index] = packUnorm4x8(vec4(p.bgra != 0 ? rgb.bgr : rgb, 1));
+#endif
 }

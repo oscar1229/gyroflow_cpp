@@ -2,9 +2,14 @@
 #pragma once
 
 #include "input/config.hpp"
+#include <chrono>
 
 namespace eis {
 
-int render_yuv(const RunConfig &run);
+struct RunResult {
+    int frames;
+    std::chrono::steady_clock::time_point loop_start, loop_end;
+};
+RunResult render_yuv(const RunConfig &run);
 
 } // namespace eis

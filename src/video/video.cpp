@@ -10,6 +10,9 @@
 #include "video/encoding.hpp"
 #ifdef EIS_VULKAN_DISPLAY
 #include "video/vulkan_display.hpp"
+#ifdef __linux__
+#include "video/mapped_drm_frame.hpp"
+#endif
 #endif
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -18,7 +21,9 @@ extern "C" {
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <optional>
 #include <stdexcept>
 
@@ -112,14 +117,14 @@ struct VideoWriter {
         std::cerr << "H.264 (Lanczos4), FFmpeg " << av_version_info() << ", GOP=" << encoder->gop_size << '\n';
     }
 
-    void drain() {
+    void drain(StageTimes *times) {
         int code;
-        while ((code = avcodec_receive_packet(encoder, encoded)) >= 0) {
+        while ((code = timed(times, Stage::EncodeReceive, [&] { return avcodec_receive_packet(encoder, encoded); })) >= 0) {
             if (encoded->duration <= 0)
                 encoded->duration = 1;
             av_packet_rescale_ts(encoded, encoder->time_base, out->time_base);
             encoded->stream_index = out->index;
-            checked(av_interleaved_write_frame(output, encoded), "Write encoded frame");
+            checked(timed(times, Stage::Mux, [&] { return av_interleaved_write_frame(output, encoded); }), "Write encoded frame");
             av_packet_unref(encoded);
         }
         if (code != AVERROR(EAGAIN) && code != AVERROR_EOF)
@@ -162,13 +167,14 @@ struct VideoWriter {
         pixels += mx.total();
 
         frame->pts = index;
-        checked(avcodec_send_frame(encoder, frame), "Send output frame");
-        drain();
+        checked(timed(times, Stage::EncodeSend, [&] { return avcodec_send_frame(encoder, frame); }), "Send output frame");
+        drain(times);
     }
 
-    void finish(const std::filesystem::path &path, int frames) {
-        checked(avcodec_send_frame(encoder, nullptr), "Flush encoder");
-        drain();
+    void finish(const std::filesystem::path &path, int frames, StageTimes *times) {
+        checked(timed(times, Stage::EncodeSend, [&] { return avcodec_send_frame(encoder, nullptr); }), "Flush encoder");
+        drain(times);
+        StageTimer finalize(times, Stage::Finalize);
         checked(av_write_trailer(output), "Finalize MP4");
         checked(avio_closep(&output->pb), "Close output");
 
@@ -182,7 +188,7 @@ struct VideoWriter {
 };
 } // namespace
 
-int render_yuv(const RunConfig &run) {
+RunResult render_yuv(const RunConfig &run) {
     const auto &c = run.processing;
     const auto &output = run.output_video;
     const int limit = run.frame_limit;
@@ -212,34 +218,62 @@ int render_yuv(const RunConfig &run) {
     const AVCodec *decoder = avcodec_find_decoder(stream->codecpar->codec_id);
     if (!decoder)
         throw std::runtime_error("No decoder");
-    r.decoder = avcodec_alloc_context3(decoder);
-    if (!r.decoder)
-        throw std::bad_alloc();
-    checked(avcodec_parameters_to_context(r.decoder, stream->codecpar), "Decoder parameters");
-    r.decoder->thread_count = 1;
-    checked(avcodec_open2(r.decoder, decoder, nullptr), "Open decoder");
-    if (r.decoder->pix_fmt != AV_PIX_FMT_YUV420P && r.decoder->pix_fmt != AV_PIX_FMT_YUVJ420P)
-        throw std::runtime_error("Video input must be 8-bit YUV420");
-
-    std::optional<VideoWriter> writer;
+    const AVCodec *hw = nullptr;
+    if (run.hardware_decode && run.render_mode == RenderMode::Display &&
+        stream->codecpar->codec_id == AV_CODEC_ID_H264)
+        hw = avcodec_find_decoder_by_name("h264_stcodec");
+    bool use_drm = false;
 #ifdef EIS_VULKAN_DISPLAY
     std::optional<VulkanDisplay> display;
-#endif
-    if (run.render_mode == RenderMode::Video) {
-        writer.emplace().open(output, c, r.decoder, rate);
-    } else {
-#ifdef EIS_VULKAN_DISPLAY
+    if (run.render_mode == RenderMode::Display) {
         display.emplace(c, run.profile_stabilization);
-#else
-        throw std::runtime_error("Display requires a build with -DEIS_VULKAN_DISPLAY=ON");
+#ifdef __linux__
+        use_drm = hw && run.zero_copy && display->supports_dma_buf();
 #endif
     }
+#else
+    if (run.render_mode == RenderMode::Display)
+        throw std::runtime_error("Display requires a build with -DEIS_VULKAN_DISPLAY=ON");
+#endif
+    auto open_decoder = [&](const AVCodec *codec) {
+        r.decoder = avcodec_alloc_context3(codec);
+        if (!r.decoder)
+            throw std::bad_alloc();
+        checked(avcodec_parameters_to_context(r.decoder, stream->codecpar), "Decoder parameters");
+        r.decoder->pkt_timebase = stream->time_base;
+        r.decoder->thread_count = 1;
+        if (codec == hw) {
+            r.decoder->opaque = &use_drm;
+            r.decoder->get_format = [](AVCodecContext *ctx, const AVPixelFormat *formats) {
+                if (*static_cast<const bool *>(ctx->opaque))
+                    for (auto p = formats; *p != AV_PIX_FMT_NONE; ++p)
+                        if (*p == AV_PIX_FMT_DRM_PRIME) return *p;
+                for (; *formats != AV_PIX_FMT_NONE; ++formats)
+                    if (*formats == AV_PIX_FMT_NV12 || *formats == AV_PIX_FMT_YUV420P)
+                        return *formats;
+                return AV_PIX_FMT_NONE;
+            };
+        }
+        return avcodec_open2(r.decoder, codec, nullptr);
+    };
+    if (!hw || open_decoder(hw) < 0) {
+        if (hw)
+            std::cerr << "Cannot open h264_stcodec; falling back to software decoding\n";
+        avcodec_free_context(&r.decoder);
+        checked(open_decoder(decoder), "Open decoder");
+    }
+    std::cerr << "Decoder: " << r.decoder->codec->name << '\n';
+
+    std::optional<VideoWriter> writer;
+    if (run.render_mode == RenderMode::Video)
+        writer.emplace().open(output, c, r.decoder, rate);
 
     // 性能统计
     int frames = 0, held = 0, optical_applied = 0; // held: 无imu数据的帧
     bool closed = false;
     StageTimes totals;
-    bool gpu_timed = false;
+    auto *loop_times = run.profile_stabilization ? &totals : nullptr;
+    int gpu_timed_frames = 0;
     const double timebase_ms = av_q2d(stream->time_base) * 1000; // 一个时间戳等于多少ms
     const double timestamp_tolerance = std::max(0.01, timebase_ms / 2 + 1e-6);
     const int64_t start_time = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
@@ -251,6 +285,12 @@ int render_yuv(const RunConfig &run) {
         if (std::abs(t - frames * 1000.0 / fps) > timestamp_tolerance)
             throw std::runtime_error("Unexpected frame timestamps: CFR input required");
 
+        if (r.source->width != c.input_width || r.source->height != c.input_height)
+            throw std::runtime_error("Decoded frame size differs from calibration");
+        if (r.source->format != AV_PIX_FMT_YUV420P && r.source->format != AV_PIX_FMT_YUVJ420P &&
+            !(run.render_mode == RenderMode::Display && (r.source->format == AV_PIX_FMT_NV12 ||
+                                                      (use_drm && r.source->format == AV_PIX_FMT_DRM_PRIME))))
+            throw std::runtime_error("Unsupported decoded pixel format " + std::to_string(r.source->format));
         StageTimes frame_times;
         auto *times = run.profile_stabilization ? &frame_times : nullptr; // 计时
         auto target_rotation = online.prepare_frame(t, imu, times); // 得到t时刻期望的朝向
@@ -263,7 +303,13 @@ int render_yuv(const RunConfig &run) {
             if (!poses.empty() && center >= poses.front().time_ms && center <= poses.back().time_ms)
                 imu_pose = at_video(poses, c, t);
 
-            const cv::Mat luma(c.input_height, c.input_width, CV_8U, r.source->data[0], r.source->linesize[0]);
+            const AVFrame *cpu = r.source;
+#if defined(EIS_VULKAN_DISPLAY) && defined(__linux__)
+            std::optional<MappedDrmFrame> mapped;
+            if (cpu->format == AV_PIX_FMT_DRM_PRIME)
+                cpu = &mapped.emplace(*cpu).view();
+#endif
+            const cv::Mat luma(c.input_height, c.input_width, CV_8U, cpu->data[0], cpu->linesize[0]);
             if (auto corrected = optical.update(luma, imu_pose, target_rotation)) {
                 target_rotation = *corrected;
                 ++optical_applied;
@@ -287,29 +333,29 @@ int render_yuv(const RunConfig &run) {
         }
 #ifdef EIS_VULKAN_DISPLAY
         else {
-            std::optional<double> remap_ms; // 计时
+            RemapTiming timing;
             // 显示
-            if (!display->present(*r.source, rows, fov, t, remap_ms)) {
+            if (!display->present(*r.source, rows, fov, t, timing, loop_times)) {
                 closed = true;
                 return;
             }
-            if (remap_ms) {
-                gpu_timed = true;
-                frame_times[Stage::GpuRemap] = *remap_ms;
+            if (timing.device_ms) {
+                ++gpu_timed_frames;
+                frame_times[Stage::GpuRemap] = *timing.device_ms;
             }
         }
 #endif
         if (times)
             totals.add(frame_times);
-        if (++frames % 30 == 0) {
-            std::cerr << "Frames: " << frames;
-            if (limit)
-                std::cerr << '/' << limit;
-            std::cerr << '\n';
-        }
+        ++frames;
     };
 
     // 主循环
+    const auto loop_start = std::chrono::steady_clock::now();
+    auto previous_completion = loop_start;
+    auto window_start = loop_start;
+    constexpr int progress_interval = 30;
+    std::vector<double> intervals;
     bool eof = false;
     while (!closed && (!limit || frames < limit)) {
 #ifdef EIS_VULKAN_DISPLAY
@@ -318,10 +364,27 @@ int render_yuv(const RunConfig &run) {
             break;
         }
 #endif
-        int code = avcodec_receive_frame(r.decoder, r.source); // 包括解码器缓存全部读完
+        int code = timed(loop_times, Stage::DecodeReceive, [&] { return avcodec_receive_frame(r.decoder, r.source); }); // 包括解码器缓存全部读完
         if (code >= 0) { // 正常读取
             process();
             av_frame_unref(r.source);
+            if (!closed && (loop_times || frames % progress_interval == 0)) {
+                const auto now = std::chrono::steady_clock::now();
+                if (loop_times) {
+                    intervals.push_back(std::chrono::duration<double, std::milli>(now - previous_completion).count());
+                    previous_completion = now;
+                }
+                if (frames % progress_interval == 0) {
+                    const double seconds = std::chrono::duration<double>(now - window_start).count();
+                    window_start = now;
+                    std::ostringstream line;
+                    line << "Frames: " << frames;
+                    if (limit)
+                        line << '/' << limit;
+                    line << ", FPS: " << std::fixed << std::setprecision(2) << progress_interval / seconds;
+                    std::cerr << line.str() << '\n';
+                }
+            }
             continue;
         }
         if (code == AVERROR_EOF)
@@ -333,15 +396,15 @@ int render_yuv(const RunConfig &run) {
 
         bool found = false;
         while (!found) {
-            code = av_read_frame(r.input, r.packet);
+            code = timed(loop_times, Stage::Demux, [&] { return av_read_frame(r.input, r.packet); });
             if (code == AVERROR_EOF) {
                 eof = true;
-                checked(avcodec_send_packet(r.decoder, nullptr), "Flush decoder");
+                checked(timed(loop_times, Stage::DecodeSend, [&] { return avcodec_send_packet(r.decoder, nullptr); }), "Flush decoder");
                 break;
             }
             checked(code, "Read packet");
             if (r.packet->stream_index == index) { // 目标视频流
-                checked(avcodec_send_packet(r.decoder, r.packet), "Send video packet");
+                checked(timed(loop_times, Stage::DecodeSend, [&] { return avcodec_send_packet(r.decoder, r.packet); }), "Send video packet");
                 found = true;
             }
             av_packet_unref(r.packet);
@@ -351,9 +414,16 @@ int render_yuv(const RunConfig &run) {
     if (!closed && (!frames || (limit && frames != limit)))
         throw std::runtime_error("Video ended before expected frame count");
     if (writer)
-        writer->finish(output, frames);
+        writer->finish(output, frames, loop_times);
     else
         std::cerr << "Displayed " << frames << " frames\n";
+    const auto loop_end = std::chrono::steady_clock::now();
+    const double wall_seconds = std::chrono::duration<double>(loop_end - loop_start).count();
+    if (!intervals.empty()) {
+        auto p95 = intervals.begin() + static_cast<size_t>(std::ceil(0.95 * intervals.size())) - 1;
+        std::nth_element(intervals.begin(), p95, intervals.end());
+        std::cerr << "Frame completion interval P95 (without final drain): " << *p95 << " ms\n";
+    }
     if (held)
         std::cerr << "WARNING: " << held << " frames overlap missing IMU coverage; endpoints held.\n";
     if (c.optical_correction)
@@ -361,7 +431,8 @@ int render_yuv(const RunConfig &run) {
                   << frames - optical_applied << " frames used IMU only.\n";
     std::cerr << "Video only; audio omitted.\n";
     if (run.profile_stabilization)
-        totals.report(std::cerr, frames, c.optical_correction, run.render_mode == RenderMode::Display, gpu_timed);
-    return 0;
+        totals.report(std::cerr, frames, c.optical_correction, run.render_mode == RenderMode::Display,
+                      gpu_timed_frames, wall_seconds * 1000);
+    return {frames, loop_start, loop_end};
 }
 } // namespace eis

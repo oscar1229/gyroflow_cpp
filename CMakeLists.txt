@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(imu_stabilizer LANGUAGES CXX)
 
+# A default single-config build is used for playback on the target board.
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(OpenCV 4 REQUIRED COMPONENTS core imgproc video)
@@ -36,7 +41,14 @@ add_executable(imu_stabilizer test/main.cpp src/video/video.cpp src/video/encodi
 target_link_libraries(imu_stabilizer PRIVATE stabilizer PkgConfig::FFMPEG)
 target_compile_options(imu_stabilizer PRIVATE -Wall -Wextra -Wpedantic)
 
-option(EIS_VULKAN_DISPLAY "Build the Vulkan display backend" ON)
+# A headless x86 host can render stabilized MP4s with stock FFmpeg/OpenCV.
+# Use the target processor (also correct when cross-compiling).
+set(display_default ON)
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" target_processor)
+if(target_processor MATCHES "^(x86_64|amd64|i[3-6]86|x86)$")
+    set(display_default OFF)
+endif()
+option(EIS_VULKAN_DISPLAY "Build the Vulkan display backend" ${display_default})
 if(EIS_VULKAN_DISPLAY)
     find_package(Vulkan REQUIRED)
     pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
@@ -49,7 +61,30 @@ if(EIS_VULKAN_DISPLAY)
         COMMAND "${GLSLANG_VALIDATOR}" -V --vn remap_spv -o "${remap_header}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/video/remap.comp"
         DEPENDS src/video/remap.comp VERBATIM)
-    target_sources(imu_stabilizer PRIVATE src/video/vulkan_display.cpp "${remap_header}")
+    set(texture_header "${CMAKE_CURRENT_BINARY_DIR}/texture_remap_spv.hpp")
+    add_custom_command(OUTPUT "${texture_header}"
+        COMMAND "${GLSLANG_VALIDATOR}" -V -DTEXTURE_NV12=1 --vn texture_remap_spv -o "${texture_header}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/video/remap.comp"
+        DEPENDS src/video/remap.comp VERBATIM)
+    target_sources(imu_stabilizer PRIVATE src/video/vulkan_display.cpp "${remap_header}" "${texture_header}")
+    foreach(variant IN ITEMS direct_remap direct_texture_remap atlas_remap direct_atlas_remap)
+        set(defines)
+        if(variant MATCHES "^direct_")
+            list(APPEND defines -DDIRECT_OUTPUT=1)
+        endif()
+        if(variant MATCHES "atlas")
+            list(APPEND defines -DDMA_ATLAS=1)
+        endif()
+        if(variant STREQUAL "direct_texture_remap")
+            list(APPEND defines -DTEXTURE_NV12=1)
+        endif()
+        set(header "${CMAKE_CURRENT_BINARY_DIR}/${variant}_spv.hpp")
+        add_custom_command(OUTPUT "${header}"
+            COMMAND "${GLSLANG_VALIDATOR}" -V ${defines} --vn ${variant}_spv -o "${header}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/video/remap.comp"
+            DEPENDS src/video/remap.comp VERBATIM)
+        target_sources(imu_stabilizer PRIVATE "${header}")
+    endforeach()
     target_include_directories(imu_stabilizer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_compile_definitions(imu_stabilizer PRIVATE EIS_VULKAN_DISPLAY=1)
     target_link_libraries(imu_stabilizer PRIVATE Vulkan::Vulkan PkgConfig::SDL2)

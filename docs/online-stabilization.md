@@ -67,7 +67,7 @@ GoPro 示例的 IMU 实际间隔约 5.027 ms，因此定位样本时使用这些
 
 `output.mode` 默认为 `video`。CPU 生成逐像素映射，对 Y、U、V 三个平面执行 Lanczos4 重采样，随后 FFmpeg 用 libx264 编码并写入 `output.video`。已有同名文件时程序会提示更换路径。[视频循环](../src/video/video.cpp)
 
-设为 `display` 时，FFmpeg 在 CPU 上解码当前 YUV420 帧。CPU 完成姿态估计和逐行矩阵计算后，把原始 YUV 和矩阵上传到 Vulkan。计算着色器为每个输出像素做鱼眼投影、滚动快门行选择和双线性采样，再根据视频色彩范围与矩阵系数转换到 RGB。结果通过 Vulkan 交换链呈现在 SDL2 窗口中。双线性采样用于降低预览开销，细节锐度可能与 Lanczos4 成片不同。[着色器](../src/video/remap.comp) · [Vulkan 窗口](../src/video/vulkan_display.cpp)
+设为 `display` 时，FFmpeg 优先使用可用的 SpacemiT `h264_stcodec` 解码 H.264，未安装或打开失败时使用软件解码。可设置 `processing.hardware_decode=false` 强制使用软件解码。预览支持平面 YUV420 和 NV12。CPU 完成姿态估计和逐行矩阵计算后，把原始 YUV 和矩阵上传到 Vulkan。计算着色器为每个输出像素做鱼眼投影、滚动快门行选择和双线性采样，再根据视频色彩范围与矩阵系数转换到 RGB。结果通过 Vulkan 交换链呈现在 SDL2 窗口中。双线性采样用于降低预览开销，细节锐度可能与 Lanczos4 成片不同。[着色器](../src/video/remap.comp) · [Vulkan 窗口](../src/video/vulkan_display.cpp)
 
 预览按帧 PTS 安排呈现；处理超出一帧的时间预算时会按平台实际速度播放。`synchronization.lookahead_ms` 限制可见的未来 IMU 范围。Gyroflow Default 平滑保留约五个 `stabilization.smoothing.max_smoothness_ms` 时间常数的历史。窗口边界和离线 Gyroflow 会因完整轨迹与裁切限制反馈不可用而有差异。`processing.frame_limit` 对两种模式都有效，按 Esc 或关闭窗口可提前结束预览。`output.video` 和编码码率只用于保存模式。
 
@@ -84,11 +84,14 @@ VQF 的滤波状态跨帧保留全部已读样本的历史影响。滚动快门�
 
 ## 增稳耗时
 
-在运行配置中设置 `"processing": { "profile_stabilization": true }`。结束时，终端按已完成帧数报告各阶段的累计毫秒数和平均毫秒/帧。示例配置已开启，省略该字段时关闭。可设置 `processing.frame_limit` 在相同输入区间重复测量。
+在运行配置中设置 `"processing": { "profile_stabilization": true }`。结束时，终端按已完成帧数报告各阶段的累计毫秒数和平均毫秒/帧。省略该字段时关闭。可设置 `processing.frame_limit` 在相同输入区间重复测量。
 
-两种模式都统计 IMU 同步与读取、VQF、姿态平滑和逐行滚动快门矩阵。启用光学修正时，还统计特征跟踪和旋转修正，包括尝试后回退到 IMU 的帧。CPU 保存路径另计鱼眼映射和 Lanczos4 采样。Vulkan 预览路径用设备时间戳测量同一次计算中的鱼眼映射与双线性采样。
+两种模式都统计 IMU 同步与读取、VQF、姿态平滑和逐行滚动快门矩阵。启用光学修正时，还统计特征跟踪和旋转修正，包括尝试后回退到 IMU 的帧。CPU 保存路径另计鱼眼映射和 Lanczos4 采样。Vulkan 预览在开启统计时把鱼眼映射与双线性采样单独提交，按两种口径计时：
 
-总计是以上阶段之和。解码、上传、YUV 转 RGB、交换链呈现、播放等待、编码和写盘均在计时范围之外。Vulkan 开启统计时会将重采样后的 YUV 写入中间缓冲，供显示着色器读取，因此该测量包含这次中间写入的成本。关闭统计时使用原有融合路径。队列不支持时间戳时，报告只给出 CPU 小计。
+- `GPU warp (submit-to-fence wall time, upper bound)`：从主机提交映射任务到 fence 确认完成的时长，含提交、排队和唤醒开销，是 GPU 执行时间的上界。输入上传、获取交换链图像、YUV 转 RGB、复制到交换链和呈现都不在这次提交中。
+- `GPU warp (device timestamps)`：只对设备时间戳差值为正且不超过该帧实测上界的样本求平均，并打印有效帧数。驱动计时不可用时不猜测换算系数。这两个数是同一任务的不同测量，不相加。
+
+关闭统计后，预览恢复单次融合提交，不等待额外的 fence。无论是否开启分项统计，进度日志每完成 30 帧追加一次 FPS，用 30 除以这 30 帧的实际处理秒数，不含初始化。末尾不足 30 帧不单独报告帧率。
 
 ## 光学修正
 
