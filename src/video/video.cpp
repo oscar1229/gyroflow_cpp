@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "video/video.hpp"
 #include "mapping/gyroflow_map.hpp"
+#include "mapping/adaptive_zoom.hpp"
 #include "mapping/rolling_shutter.hpp"
 #include "motion/optical_correction.hpp"
 #include "pipeline/online_stabilizer.hpp"
@@ -126,11 +127,11 @@ struct VideoWriter {
     }
 
     void write(const Config &c, const AVFrame &input, const std::vector<Eigen::Matrix3d> &rows,
-               int index, StageTimes *times) {
+               double fov, int index, StageTimes *times) {
         checked(av_frame_make_writable(frame), "Prepare output buffer");
         {
             StageTimer timer(times, Stage::Map);
-            make_gyroflow_map(c, rows, mx, my);
+            make_gyroflow_map(c, rows, fov, mx, my);
         }
         for (int plane = 0; plane < 3; ++plane) {
             StageTimer timer(times, Stage::Sampling);
@@ -187,6 +188,7 @@ int render_yuv(const RunConfig &run) {
     const int limit = run.frame_limit;
     ImuJsonReader imu(run.imu_json);
     OnlineStabilizer online(c);
+    AdaptiveZoom crop(c);
     OpticalCorrection optical(c);
 
     Resources r;
@@ -274,17 +276,20 @@ int render_yuv(const RunConfig &run) {
             ++held;
 
         std::vector<Eigen::Matrix3d> rows;
+        double fov;
         {
             StageTimer timer(times, Stage::Rows);
             rows = rolling_shutter_matrices(c, poses, t, target_rotation); // 快门校正，计算每行旋转矩阵
+            fov = crop.update(rows, t);
         }
         if (writer) {
-            writer->write(c, *r.source, rows, frames, times);
+            writer->write(c, *r.source, rows, fov, frames, times);
         }
 #ifdef EIS_VULKAN_DISPLAY
         else {
-            std::optional<double> remap_ms;
-            if (!display->present(*r.source, rows, t, remap_ms)) {
+            std::optional<double> remap_ms; // 计时
+            // 显示
+            if (!display->present(*r.source, rows, fov, t, remap_ms)) {
                 closed = true;
                 return;
             }
@@ -304,6 +309,7 @@ int render_yuv(const RunConfig &run) {
         }
     };
 
+    // 主循环
     bool eof = false;
     while (!closed && (!limit || frames < limit)) {
 #ifdef EIS_VULKAN_DISPLAY
@@ -313,7 +319,7 @@ int render_yuv(const RunConfig &run) {
         }
 #endif
         int code = avcodec_receive_frame(r.decoder, r.source); // 包括解码器缓存全部读完
-        if (code >= 0) {
+        if (code >= 0) { // 正常读取
             process();
             av_frame_unref(r.source);
             continue;
@@ -324,16 +330,17 @@ int render_yuv(const RunConfig &run) {
             checked(code, "Decode frame");
         if (eof)
             throw std::runtime_error("Decoder stalled at EOF");
+
         bool found = false;
         while (!found) {
-            code = av_read_frame(r.input, r.packet); // mp4文件读完
+            code = av_read_frame(r.input, r.packet);
             if (code == AVERROR_EOF) {
                 eof = true;
                 checked(avcodec_send_packet(r.decoder, nullptr), "Flush decoder");
                 break;
             }
             checked(code, "Read packet");
-            if (r.packet->stream_index == index) {
+            if (r.packet->stream_index == index) { // 目标视频流
                 checked(avcodec_send_packet(r.decoder, r.packet), "Send video packet");
                 found = true;
             }

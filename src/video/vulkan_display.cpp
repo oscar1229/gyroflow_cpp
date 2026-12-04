@@ -39,7 +39,7 @@ struct Buffer {
 // Layout also declared in remap.comp. Every vec4 starts at a 16-byte boundary.
 struct FrameParams {
     int input_size[2], surface_size[2];
-    float output_size[2], virtual_height, zoom;
+    float output_size[2], virtual_height, fov;
     float lens[4], distortion[4], field_limit;
     int row_count, bgra, full_range;
     float kr_kb[2];
@@ -89,7 +89,7 @@ struct VulkanDisplay::Impl {
     Buffer buffer(vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags flags);
     bool prepare_swapchain();
     bool events();
-    bool draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double pts_ms,
+    bool draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double fov, double pts_ms,
               std::optional<double> &remap_ms);
     void record(uint32_t index);
 
@@ -222,7 +222,7 @@ void VulkanDisplay::Impl::init(const Config &c, bool profile) {
     row_data = static_cast<float *>(device->mapMemory(*rotations.memory, 0, VK_WHOLE_SIZE));
 
     params = {{c.input_width, c.input_height}, {}, {float(c.output_width), float(c.output_height)},
-              float(virtual_height(c)), float(c.zoom), {float(c.fx), float(c.fy), float(c.cx), float(c.cy)},
+              float(virtual_height(c)), 1.0f, {float(c.fx), float(c.fy), float(c.cx), float(c.cy)},
               {}, float(c.field_limit), 0, 0, 0, {}};
     std::copy(c.distortion.begin(), c.distortion.end(), params.distortion);
 }
@@ -341,7 +341,7 @@ void VulkanDisplay::Impl::record(uint32_t index) {
     cmd.end();
 }
 
-bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double pts_ms,
+bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double fov, double pts_ms,
                                std::optional<double> &remap_ms) {
     remap_ms.reset();
     if (frame.width != params.input_size[0] || frame.height != params.input_size[1] ||
@@ -351,6 +351,7 @@ bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Ma
     if (device->waitForFences(*fence, true, UINT64_MAX) != vk::Result::eSuccess)
         throw std::runtime_error("Vulkan frame fence timed out");
 
+    // 复制到输入缓冲区
     auto *dst = source_bytes;
     for (int p = 0; p < 3; ++p) {
         int width = p ? (frame.width + 1) / 2 : frame.width;
@@ -358,14 +359,16 @@ bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Ma
         for (int y = 0; y < height; ++y, dst += width)
             std::memcpy(dst, frame.data[p] + ptrdiff_t(y) * frame.linesize[p], width);
     }
+    // 矩阵转成着色器布局
     for (size_t i = 0; i < rows.size(); ++i)
         for (int axis = 0; axis < 3; ++axis)
             for (int col = 0; col < 3; ++col)
                 row_data[i * 12 + axis * 4 + col] = float(rows[i](axis, col));
     params.row_count = int(rows.size());
+    params.fov = float(fov);
     params.full_range = frame.color_range == AVCOL_RANGE_JPEG || frame.format == AV_PIX_FMT_YUVJ420P;
     bool hd = frame.colorspace == AVCOL_SPC_BT709 ||
-              (frame.colorspace == AVCOL_SPC_UNSPECIFIED && frame.height >= 720);
+              (frame.colorspace == AVCOL_SPC_UNSPECIFIED && frame.height >= 720); // 设置系数
     params.kr_kb[0] = hd ? 0.2126f : 0.299f;
     params.kr_kb[1] = hd ? 0.0722f : 0.114f;
     if (frame.colorspace == AVCOL_SPC_BT2020_NCL) {
@@ -378,26 +381,29 @@ bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Ma
         if (rebuild && !prepare_swapchain()) {
             SDL_Delay(10);
             continue;
-        }
+        } // 重建窗口
         if (!start)
             start = Clock::now() - offset;
-        auto due = *start + offset;
+        auto due = *start + offset; // 对齐时间
         if (Clock::now() < due) {
             std::this_thread::sleep_until(std::min(due, Clock::now() + std::chrono::milliseconds(5)));
             continue;
         }
+
+        // 获得可写图像
         uint32_t index;
         auto result = device->acquireNextImageKHR(*swapchain, 20000000, *acquired, {}, &index);
-        if (result == vk::Result::eTimeout || result == vk::Result::eNotReady)
+        if (result == vk::Result::eTimeout || result == vk::Result::eNotReady) // 没拿到图像
             continue;
-        if (result == vk::Result::eErrorOutOfDateKHR) {
+        if (result == vk::Result::eErrorOutOfDateKHR) { // 交换链失效
             rebuild = true;
             continue;
         }
-        if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR)
+        if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) // 其他不成功情况
             throw std::runtime_error("Acquire Vulkan image: " + vk::to_string(result));
         rebuild = result == vk::Result::eSuboptimalKHR;
-        record(index);
+
+        record(index); // 构造提交信息
         vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eTransfer;
         vk::SubmitInfo submit(*acquired, wait_stage, cmd, *rendered[index]);
         device->resetFences(*fence);
@@ -413,6 +419,7 @@ bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Ma
             rebuild = true;
         else if (result != vk::Result::eSuccess)
             throw std::runtime_error("Present Vulkan image: " + vk::to_string(result));
+        // 读取耗时并返回    
         if (timestamps) {
             uint64_t ticks[2];
             // A fence ensures this submission's reset has executed before reading the reused slots.
@@ -436,9 +443,9 @@ VulkanDisplay::~VulkanDisplay() = default;
 
 bool VulkanDisplay::is_open() { return impl->events(); }
 
-bool VulkanDisplay::present(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double pts_ms,
+bool VulkanDisplay::present(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double fov, double pts_ms,
                             std::optional<double> &remap_ms) {
-    return impl->draw(frame, rows, pts_ms, remap_ms);
+    return impl->draw(frame, rows, fov, pts_ms, remap_ms);
 }
 
 } // namespace eis

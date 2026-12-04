@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mapping/gyroflow_map.hpp"
+#include "mapping/adaptive_zoom.hpp"
 #include "lens/fisheye.hpp"
 #include "mapping/rolling_shutter.hpp"
 #include <algorithm>
@@ -13,7 +14,9 @@ using Q = Eigen::Quaterniond;
 using V = Eigen::Vector3d;
 using M = Eigen::Matrix3d;
 
-cv::Point2d pixel_with_rows(const Config &c, const std::vector<M> &rows, double fov, double x, double y) {
+} // namespace
+
+cv::Point2d source_pixel(const Config &c, const std::vector<M> &rows, double fov, double x, double y) {
     double vx = x * c.input_width / c.output_width, vy = y * virtual_height(c) / c.output_height;
     V ray((vx - c.input_width / 2.0) * fov / c.fx, (vy - virtual_height(c) / 2) * fov / c.fy, 1);
 
@@ -21,8 +24,6 @@ cv::Point2d pixel_with_rows(const Config &c, const std::vector<M> &rows, double 
     long row = std::clamp(std::lround(middle.y), 0L, long(rows.size() - 1));
     return lens_project(c, rows[row] * ray);
 }
-
-} // namespace
 
 std::vector<M> rolling_shutter_matrices(const Config &c, const std::vector<Pose> &poses, double t,
                                         const Q &target) {
@@ -48,14 +49,17 @@ void make_gyroflow_map(const Config &c, const std::vector<Pose> &poses, double v
 }
 
 void make_gyroflow_map(const Config &c, const std::vector<M> &rows, cv::Mat &mx, cv::Mat &my) {
-    const double fov = 1 / c.zoom;
+    make_gyroflow_map(c, rows, AdaptiveZoom(c).update(rows, 0), mx, my);
+}
+
+void make_gyroflow_map(const Config &c, const std::vector<M> &rows, double fov, cv::Mat &mx, cv::Mat &my) {
     mx.create(c.output_height, c.output_width, CV_32F);
     my.create(c.output_height, c.output_width, CV_32F);
 
     cv::parallel_for_(cv::Range(0, c.output_height), [&](const cv::Range &r) {
         for (int y = r.start; y < r.end; ++y)
             for (int x = 0; x < c.output_width; ++x) {
-                auto v = pixel_with_rows(c, rows, fov, x, y);
+                auto v = source_pixel(c, rows, fov, x, y);
                 mx.at<float>(y, x) = v.x;
                 my.at<float>(y, x) = v.y;
             }

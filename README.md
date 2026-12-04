@@ -30,7 +30,7 @@ ctest --test-dir build --output-on-failure
 | `synchronization` | `lookahead_ms` 设置 IMU 前瞻，示例为 100 ms；`offsets_ms` 是以毫秒记录的视频与 IMU 时钟同步锚点 |
 | `imu` | `sample_rate_hz` 为 IMU 频率，示例 200 Hz；另含坐标轴、单位和陀螺仪 bias |
 | `camera` | 鱼眼镜头模型、输入尺寸、内参、畸变系数、视场限制和滚动快门读出参数 |
-| `stabilization` | `zoom`、`optical_correction` 和 Gyroflow Default `smoothing` 参数；平滑相关时间参数均以毫秒为单位 |
+| `stabilization` | `zoom` 为放大倍率上限，`adaptive_zoom_window_ms` 控制动态裁切回放宽的速度（为 0 时使用固定倍率）。另含 `optical_correction` 和 Gyroflow Default `smoothing` 参数 |
 | `encoding` | `bitrate_mbps` 为 H.264 目标码率，只在 `output.mode=video` 时使用 |
 
 示例输入为 2704×2028、约 66 Mbps，输出为 1920×1080。按像素数量比例估算，等效码率约为 25 Mbps，因此配置为 24 Mbps。该值保留了原片每像素大致相当的编码预算，适合作为 H.264 1080p 输出起点。编码器实际码率会随画面复杂度变化。
