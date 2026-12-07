@@ -119,5 +119,5 @@ if(BUILD_TESTING)
 
     add_executable(sampling_test test/sampling_test.cpp)
     target_link_libraries(sampling_test PRIVATE stabilizer)
-    add_test(NAME sampling_exact COMMAND sampling_test "${CMAKE_CURRENT_SOURCE_DIR}/data/sampling_reference.json")
+    add_test(NAME sampling_lanczos4 COMMAND sampling_test)
 endif()
