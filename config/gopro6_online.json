@@ -4,7 +4,7 @@
     "imu_json": "../data/gopro6_imu_reference.json"
   },
   "output": {
-    "mode": "video",
+    "mode": "display",
     "video": "../output/gopro6_online_1080p_24mbps.mp4",
     "width": 1920,
     "height": 1080
