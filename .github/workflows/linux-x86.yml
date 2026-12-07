@@ -12,9 +12,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++ pkg-config libeigen3-dev nlohmann-json3-dev libopencv-dev libavcodec-dev libavformat-dev libavutil-dev ffmpeg jq
-      - name: Build the default x86 backend
+      - name: Build without Vulkan development libraries
         run: |
-          cmake -S . -B build
+          cmake -S . -B build -DCMAKE_DISABLE_FIND_PACKAGE_Vulkan=ON
           grep -Fx 'EIS_VULKAN_DISPLAY:BOOL=OFF' build/CMakeCache.txt
           cmake --build build -j2
       - name: Check motion and configuration tests
@@ -29,3 +29,13 @@ jobs:
           ./build/imu_stabilizer "$RUNNER_TEMP/run.json"
           ffprobe -v error -select_streams v:0 -count_frames -show_streams -of json "$RUNNER_TEMP/out.mp4" |
             jq -e '.streams[0] | .codec_name=="h264" and .width==320 and .height==180 and .nb_read_frames=="8"'
+      - name: Check default Vulkan preview with display dependencies installed
+        shell: bash
+        run: |
+          sudo apt-get install -y libvulkan-dev libsdl2-dev glslang-tools mesa-vulkan-drivers xvfb xauth
+          cmake -S . -B preview-build -DBUILD_TESTING=OFF
+          grep -Fx 'EIS_VULKAN_DISPLAY:BOOL=ON' preview-build/CMakeCache.txt
+          cmake --build preview-build --target imu_stabilizer -j2
+          jq '.output.mode="display"' "$RUNNER_TEMP/run.json" > "$RUNNER_TEMP/display.json"
+          SDL_VIDEODRIVER=x11 timeout 60s xvfb-run -a ./preview-build/imu_stabilizer "$RUNNER_TEMP/display.json" 2>&1 | tee "$RUNNER_TEMP/display.log"
+          grep -Fx 'Displayed 8 frames' "$RUNNER_TEMP/display.log"

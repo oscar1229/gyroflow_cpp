@@ -59,6 +59,6 @@ VQF 使用 `third_party/vqf` 中的在线 C++ 实现。
 
 姿态平滑移植 Gyroflow Default 的速度自适应、双向平滑和可选第二轮。在线版本保留约 `5 × max_smoothness_ms` 的历史，并且最多读取到 `synchronization.lookahead_ms` 截止点。Gyroflow 离线版本处理完整轨迹并使用裁切限制反馈，因此窗口边缘及高动态镜头运动下的结果仍会有差异。扁平配置已停用。
 
-Linux x86/x86_64 全新构建默认不启用 Vulkan。按上面的命令编译，使用 `output.mode=video` 即可在无显示器的机器上生成增稳 MP4；无需 SpacemiT SDK、GPU 或 SDL。软件解码、姿态估计、滚动快门校正和 CPU Lanczos4 重采样均保留。若复用旧构建目录，请显式设置 `-DEIS_VULKAN_DISPLAY=OFF`。
+新构建目录检测到 Vulkan、SDL2 和 `glslangValidator` 时默认编译预览后端。Ubuntu 上对应的依赖包是 `libvulkan-dev libsdl2-dev glslang-tools`。预览需要图形会话和支持 Vulkan 呈现的驱动。复用曾关闭预览的构建目录时，执行 `cmake -S . -B build -DEIS_VULKAN_DISPLAY=ON` 更新缓存，再重新编译。
 
-RISC-V 默认构建包含 Vulkan 预览；x86 也可用 `-DEIS_VULKAN_DISPLAY=ON` 显式启用。在 Ubuntu 安装 `libvulkan-dev libsdl2-dev glslang-tools`，运行预览时需要图形会话和支持 Vulkan 呈现的驱动。只需要保存视频时，可使用 `cmake -S . -B build -DEIS_VULKAN_DISPLAY=OFF` 构建。重新启用时把该选项设为 `ON`。
+缺少预览依赖时，新构建目录默认编译纯 CPU 版本。也可用 `cmake -S . -B build -DEIS_VULKAN_DISPLAY=OFF` 显式关闭预览，并设置 `output.mode=video` 在无显示器的机器上导出增稳 MP4。

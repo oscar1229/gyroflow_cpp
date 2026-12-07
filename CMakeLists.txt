@@ -41,14 +41,18 @@ add_executable(imu_stabilizer test/main.cpp src/video/video.cpp src/video/encodi
 target_link_libraries(imu_stabilizer PRIVATE stabilizer PkgConfig::FFMPEG)
 target_compile_options(imu_stabilizer PRIVATE -Wall -Wextra -Wpedantic)
 
-# A headless x86 host can render stabilized MP4s with stock FFmpeg/OpenCV.
-# Use the target processor (also correct when cross-compiling).
-set(display_default ON)
-string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" target_processor)
-if(target_processor MATCHES "^(x86_64|amd64|i[3-6]86|x86)$")
-    set(display_default OFF)
+# Default to preview when its build dependencies are available.
+set(display_default OFF)
+if(NOT DEFINED EIS_VULKAN_DISPLAY)
+    find_package(Vulkan QUIET)
+    pkg_check_modules(SDL2 QUIET sdl2)
+    find_program(GLSLANG_VALIDATOR glslangValidator)
+    if(Vulkan_FOUND AND SDL2_FOUND AND GLSLANG_VALIDATOR)
+        set(display_default ON)
+    endif()
 endif()
 option(EIS_VULKAN_DISPLAY "Build the Vulkan display backend" ${display_default})
+message(STATUS "Vulkan display backend (EIS_VULKAN_DISPLAY): ${EIS_VULKAN_DISPLAY}")
 if(EIS_VULKAN_DISPLAY)
     find_package(Vulkan REQUIRED)
     pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
