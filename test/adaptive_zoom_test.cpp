@@ -35,6 +35,57 @@ int main(int argc, char **argv) {
         if (rows[0].isApprox(still[0]))
             throw std::runtime_error("Pose correction snapped back in one frame");
 
+        config.pose_response_ms = 40;
+        config.offsets.clear();
+        eis::AdaptiveZoom responsive(config);
+        Eigen::Quaterniond target = Eigen::Quaterniond::Identity();
+        const Eigen::Quaterniond pan(Eigen::AngleAxisd(0.01, Eigen::Vector3d::UnitY()));
+        for (int i = 0; i < 8; ++i) {
+            const double t = i * 1000.0 / 30;
+            rows = still;
+            responsive.update_with_pose(rows, t, target, {{t, target}});
+            if (!rows[0].isApprox(still[0], 1e-9))
+                throw std::runtime_error("Constant pan acquired artificial acceleration");
+            target = target * pan;
+        }
+
+        auto with_preview = responsive;
+        auto outside_window = responsive;
+        const double now = 8000.0 / 30;
+        const Eigen::Quaterniond turn(Eigen::AngleAxisd(0.4, Eigen::Vector3d::UnitY()));
+        std::vector<eis::Pose> future{{now, target}, {now + 80, target * turn}};
+        auto preview_rows = still;
+        auto late_rows = still;
+        const double prepared = with_preview.update_with_pose(preview_rows, now, target, future);
+        future[1].time_ms = now + config.delay_ms + 1;
+        const double unprepared = outside_window.update_with_pose(late_rows, now, target, future);
+        if (!(prepared < unprepared && unprepared / prepared < 1.031) || !late_rows[0].isApprox(still[0]))
+            throw std::runtime_error("Preview must ease the crop using only covered IMU times");
+
+        rows = still;
+        const Eigen::Quaterniond sudden = target * Eigen::Quaterniond(Eigen::AngleAxisd(0.03, Eigen::Vector3d::UnitY()));
+        responsive.update_with_pose(rows, now, sudden, {{now, sudden}});
+        const Eigen::Quaterniond output = sudden * Eigen::Quaterniond(rows[0]);
+        if (!(output.angularDistance(target) < sudden.angularDistance(target)))
+            throw std::runtime_error("A sudden target step was passed through in full");
+
+        for (int i = 1; i <= 90; ++i) {
+            const double t = now + i * 1000.0 / 30;
+            rows = still;
+            responsive.update_with_pose(rows, t, sudden, {{t, sudden}});
+        }
+        if (Eigen::Quaterniond(rows[0]).angularDistance(Eigen::Quaterniond::Identity()) > 1e-3)
+            throw std::runtime_error("Camera failed to settle after the pan stopped");
+
+        eis::AdaptiveZoom quiet(config);
+        for (int i = 0; i < 10; ++i) {
+            const double t = i * 1000.0 / 30;
+            rows = still;
+            const double fov = quiet.update_with_pose(rows, t, target, {{t, target}, {t + 90, target}});
+            if (!rows[0].isApprox(still[0], 1e-9) || std::abs(fov - wide) > 1e-9)
+                throw std::runtime_error("Static camera acquired artificial drift or extra crop");
+        }
+
         config.adaptive_zoom_window_ms = 0;
         eis::AdaptiveZoom fixed(config);
         if (fixed.update(still, 0) != 1/config.zoom || fixed.update(turned, 33) != 1/config.zoom)

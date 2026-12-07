@@ -3,6 +3,7 @@
 #include "lens/fisheye.hpp"
 #include "mapping/gyroflow_map.hpp"
 #include "mapping/rolling_shutter.hpp"
+#include "synchronization/time_offset.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -50,6 +51,17 @@ bool fits(const Config &c, const std::vector<Eigen::Matrix3d> &rows, double fov)
     return true;
 }
 
+double fit_fov(const Config &c, const std::vector<Eigen::Matrix3d> &rows, double low, double high, int iterations) {
+    for (int i = 0; i < iterations; ++i) {
+        const double mid = (low + high) / 2;
+        if (fits(c, rows, mid))
+            low = mid;
+        else
+            high = mid;
+    }
+    return low;
+}
+
 } // namespace
 
 AdaptiveZoom::AdaptiveZoom(const Config &config) : config_(config) {
@@ -63,17 +75,10 @@ double AdaptiveZoom::update(const std::vector<Eigen::Matrix3d> &rows, double tim
     if (c.adaptive_zoom_window_ms == 0)
         return floor;
 
-    double low = floor, high = std::max(floor, widest_fov_);
-    for (int i = 0; i < 15; ++i) {
-        const double mid = (low + high) / 2;
-        if (fits(c, rows, mid))
-            low = mid;
-        else
-            high = mid;
-    }
+    const double coverage = fit_fov(c, rows, floor, std::max(floor, widest_fov_), 15);
     // Three source-width-scaled pixels per side, as in Gyroflow's zooming pass.
     const double margin = 6 / std::min(double(c.input_width), virtual_height(c));
-    const double measured = std::max(floor, low - margin);
+    const double measured = std::max(floor, coverage - margin);
     if (slow_fov_ == 0) {
         slow_fov_ = fast_fov_ = measured;
     } else {
@@ -89,48 +94,113 @@ double AdaptiveZoom::update(const std::vector<Eigen::Matrix3d> &rows, double tim
 }
 
 double AdaptiveZoom::update_with_pose(std::vector<Eigen::Matrix3d> &rows, double time_ms) {
-    if (fast_fov_ == 0 || config_.zoom_step_percent == 0 || config_.adaptive_zoom_window_ms == 0)
-        return update(rows, time_ms);
+    last_output_.reset();
+    last_interval_ms_ = 0;
+    return apply_pose_constraint(rows, time_ms, nullptr);
+}
 
-    const double dt = std::max(0.0, time_ms - previous_ms_);
+double AdaptiveZoom::update_with_pose(std::vector<Eigen::Matrix3d> &rows, double time_ms,
+                                      const Eigen::Quaterniond &target, const std::vector<Pose> &poses) {
+    if (config_.pose_response_ms == 0 || config_.zoom_step_percent == 0 || config_.adaptive_zoom_window_ms == 0 ||
+        poses.empty())
+        return update_with_pose(rows, time_ms);
+
+    const double dt = time_ms - previous_ms_;
+    const double previous_fov = fast_fov_;
+    double fov = apply_pose_constraint(rows, time_ms, &target);
+    if (last_interval_ms_ <= 0 || previous_fov <= 0 || config_.delay_ms == 0)
+        return fov;
+
+    // Reserve room for motion already visible within this frame's IMU lookahead.
+    const double step = std::pow(1 + config_.zoom_step_percent / 100, dt * 30 / 1000);
+    const double floor = std::max(1 / config_.zoom, previous_fov / step);
+    const double horizon = std::min(config_.delay_ms, 3 * dt);
+    const double start = motion_time(config_, time_ms);
+    const double cutoff = motion_time(config_, time_ms + config_.delay_ms);
+    const auto end_pose = std::upper_bound(poses.begin(), poses.end(), cutoff,
+        [](double t, const Pose &pose) { return t < pose.time_ms; });
+    if (end_pose == poses.begin())
+        return fov;
+
+    for (double lead : {horizon / 2, horizon}) {
+        const double end = motion_time(config_, time_ms + lead);
+        const double covered = std::min(end, (end_pose - 1)->time_ms);
+        if (covered <= start || covered < poses.front().time_ms)
+            continue;
+        const double steps = (lead / dt) * (covered - start) / (end - start);
+        const auto predicted = *last_output_ * slerp(Eigen::Quaterniond::Identity(), last_step_, steps);
+        const std::vector<Eigen::Matrix3d> preview{
+            (orientation_at(poses, covered).conjugate() * predicted).toRotationMatrix()};
+        const double allowance = std::pow(step, steps);
+        if (fov <= floor || fits(config_, preview, fov / allowance))
+            continue;
+        fov = allowance * fit_fov(config_, preview, floor / allowance, fov / allowance, 8);
+    }
+    fast_fov_ = fov;
+    return fov;
+}
+
+double AdaptiveZoom::apply_pose_constraint(std::vector<Eigen::Matrix3d> &rows, double time_ms,
+                                           const Eigen::Quaterniond *target) {
+    const double dt = time_ms - previous_ms_;
+    if (fast_fov_ == 0 || config_.zoom_step_percent == 0 || config_.adaptive_zoom_window_ms == 0 || dt <= 0) {
+        if (target)
+            last_output_ = *target;
+        last_interval_ms_ = 0;
+        target_offset_.setIdentity();
+        return update(rows, time_ms);
+    }
+
     const double step = std::pow(1 + config_.zoom_step_percent / 100, dt * 30 / 1000);
     const double wanted = std::max(1 / config_.zoom, fast_fov_ / step);
     const double margin = 6 / std::min(double(config_.input_width), virtual_height(config_));
     const auto identity = Eigen::Quaterniond::Identity();
-    auto released = target_offset_.slerp(-std::expm1(-dt / 200), identity);
-    if (released.angularDistance(identity) < 1e-7) {
-        released = identity;
-        if (fits(config_, rows, wanted + margin)) {
-            target_offset_ = identity;
-            return update(rows, time_ms);
-        }
+    auto offset = target_offset_.slerp(-std::expm1(-dt / 200), identity);
+
+    // Predict in world coordinates from the last two rendered targets, including their crop corrections.
+    if (target && last_output_ && last_interval_ms_ > 0 && dt <= 2 * last_interval_ms_) {
+        const double retain = std::exp(-dt / config_.pose_response_ms);
+        const auto predicted = *last_output_ * slerp(identity, last_step_, dt / last_interval_ms_);
+        offset = offset.slerp(retain, target->conjugate() * predicted).normalized();
     }
 
-    // Every row maps target-camera rays to source-camera rays. Postmultiply by
-    // the same target adjustment so the existing rolling-shutter correction is preserved.
+    if (!target && offset.angularDistance(identity) < 1e-7 && fits(config_, rows, wanted + margin)) {
+        target_offset_ = identity;
+        return update(rows, time_ms);
+    }
+
+    const auto center = Eigen::Quaterniond(rows[rows.size() / 2].transpose());
     std::vector<Eigen::Matrix3d> adjusted(rows.size());
-    auto apply = [&](const Eigen::Quaterniond &offset) {
-        const Eigen::Matrix3d rotation = offset.toRotationMatrix();
+    auto apply = [&](const Eigen::Quaterniond &rotation) {
+        const Eigen::Matrix3d matrix = rotation.toRotationMatrix();
         for (size_t i = 0; i < rows.size(); ++i)
-            adjusted[i].noalias() = rows[i] * rotation;
+            adjusted[i].noalias() = rows[i] * matrix;
     };
 
-    apply(released);
-    target_offset_ = released;
+    apply(offset);
     if (!fits(config_, adjusted, wanted + margin)) {
-        const Eigen::Quaterniond center(rows[rows.size() / 2].transpose());
         double low = 0, high = 1;
         for (int i = 0; i < 10; ++i) {
             const double mid = (low + high) / 2;
-            apply(released.slerp(mid, center));
+            apply(offset.slerp(mid, center));
             if (fits(config_, adjusted, wanted + margin))
                 high = mid;
             else
                 low = mid;
         }
-        target_offset_ = released.slerp(high, center);
-        apply(target_offset_);
+        offset = offset.slerp(high, center);
+        apply(offset);
     }
+
+    target_offset_ = offset;
+    if (target) {
+        const Eigen::Quaterniond output = (*target * offset).normalized();
+        last_interval_ms_ = last_output_ ? dt : 0;
+        if (last_output_)
+            last_step_ = (last_output_->conjugate() * output).normalized();
+        last_output_ = output;
+    }
+
     rows.swap(adjusted);
     return update(rows, time_ms);
 }

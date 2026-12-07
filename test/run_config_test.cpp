@@ -65,6 +65,7 @@ int main(int argc, char **argv) {
         json["processing"].erase("zero_copy");
         json["processing"].erase("hardware_decode");
         json["stabilization"].erase("optical_correction");
+        json["stabilization"].erase("pose_response_ms");
         write();
         run = eis::load_run_config(scratch);
         check(run.input_video == base / "absolute.mp4", "Absolute input path changed");
@@ -73,6 +74,7 @@ int main(int argc, char **argv) {
         check(run.hardware_decode, "Absent hardware_decode must prefer hardware");
         check(!run.profile_stabilization, "Absent profiling option must default off");
         check(!run.processing.optical_correction, "Absent optical correction must default off");
+        check(run.processing.pose_response_ms == 0, "Older configs must retain the original crop controller");
 
         json["output"]["mode"] = "display";
         json["output"].erase("video");
@@ -92,6 +94,9 @@ int main(int argc, char **argv) {
         require_rejected(invalid, scratch);
         invalid = json;
         invalid["stabilization"]["smoothing"]["algorithm"] = "fixed_time_constant";
+        require_rejected(invalid, scratch);
+        invalid = json;
+        invalid["stabilization"]["pose_response_ms"] = -1;
         require_rejected(invalid, scratch);
         invalid = json;
         invalid["processing"]["frame_limit"] = -1;

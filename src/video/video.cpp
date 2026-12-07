@@ -326,7 +326,7 @@ RunResult render_yuv(const RunConfig &run) {
         {
             StageTimer timer(times, Stage::Rows);
             rows = rolling_shutter_matrices(c, poses, t, target_rotation); // 快门校正，计算每行旋转矩阵
-            fov = crop.update_with_pose(rows, t);
+            fov = crop.update_with_pose(rows, t, target_rotation, poses);
         }
         if (writer) {
             writer->write(c, *r.source, rows, fov, frames, times);
