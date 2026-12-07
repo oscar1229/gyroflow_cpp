@@ -56,11 +56,12 @@
     "zoom": 1.3,
     "adaptive_zoom_window_ms": 4000,
     "zoom_step_percent": 3,
-    "pose_response_ms": 40,
+    "pose_response_ms": 45,
     "optical_correction": false,
     "smoothing": {
       "algorithm": "gyroflow_default",
       "smoothness": 0.5,
+      "direction_window_ms": 500,
       "smoothness_pitch": 0.5,
       "smoothness_yaw": 0.5,
       "smoothness_roll": 0.5,

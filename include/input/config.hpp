@@ -22,6 +22,7 @@ struct Config {
     double zoom_step_percent = 0;
     double pose_response_ms = 0;
     double smoothness = 0.5;
+    double direction_window_ms = 0;
     double smoothness_pitch = 0.5;
     double smoothness_yaw = 0.5;
     double smoothness_roll = 0.5;

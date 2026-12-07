@@ -106,6 +106,31 @@ void high_speed_motion_gets_faster_response() {
                                  ", slow=" + std::to_string(slow_error));
 }
 
+void direction_window_reduces_sway_and_preserves_pan() {
+    std::vector<eis::Pose> pan, sway;
+    for (int i = 0; i < 800; ++i) {
+        double t = i * 5.0;
+        pan.push_back(yaw(t, 0.02 * t));
+        sway.push_back(yaw(t, 6 * std::sin(2 * pi * t / 500)));
+    }
+
+    auto c = config();
+    const auto original_pan = eis::smooth_gyroflow_default(c, pan);
+    const auto original_sway = eis::smooth_gyroflow_default(c, sway);
+    c.direction_window_ms = 500;
+    const auto filtered_pan = eis::smooth_gyroflow_default(c, pan);
+    const auto filtered_sway = eis::smooth_gyroflow_default(c, sway);
+
+    double old_energy = 0, new_energy = 0;
+    for (size_t i = 200; i < 600; ++i) {
+        check(original_pan[i].rotation.angularDistance(filtered_pan[i].rotation) < 1e-8,
+              "Direction window attenuated a constant-rate pan");
+        old_energy += std::pow(original_sway[i].rotation.angularDistance(Eigen::Quaterniond::Identity()), 2);
+        new_energy += std::pow(filtered_sway[i].rotation.angularDistance(Eigen::Quaterniond::Identity()), 2);
+    }
+    check(new_energy < old_energy, "Direction window did not reduce oscillation energy");
+}
+
 } // namespace
 
 int main() {
@@ -114,6 +139,7 @@ int main() {
         irregular_timestamps_remain_finite_and_ordered();
         second_pass_changes_a_localized_turn();
         high_speed_motion_gets_faster_response();
+        direction_window_reduces_sway_and_preserves_pan();
         std::cout << "Gyroflow Default smoothing behavior passed\n";
         return 0;
     } catch (const std::exception &error) {

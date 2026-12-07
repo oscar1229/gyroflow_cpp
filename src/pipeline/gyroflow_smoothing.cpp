@@ -89,6 +89,30 @@ struct AdaptiveSmoothing {
     Factors factors;
 };
 
+// Angular speed alone treats a rapid reversal as a pan. Compare the net
+// rotation to the angular distance travelled within the available samples.
+void attenuate_reversals(const std::vector<Pose> &poses, double window_ms, Factors &velocities) {
+    std::vector<double> arc(poses.size(), 0.0);
+    for (size_t i = 1; i < poses.size(); ++i)
+        arc[i] = arc[i - 1] + poses[i - 1].rotation.angularDistance(poses[i].rotation);
+
+    size_t left = 0, right = 0;
+    for (size_t i = 0; i < poses.size(); ++i) {
+        const double t = poses[i].time_ms;
+        while (left + 1 < i && poses[left + 1].time_ms <= t - window_ms / 2)
+            ++left;
+        while (right + 1 < poses.size() && poses[right + 1].time_ms <= t + window_ms / 2)
+            ++right;
+
+        const double travelled = arc[right] - arc[left];
+        if (travelled <= 1e-8)
+            continue;
+        const double net = poses[left].rotation.angularDistance(poses[right].rotation);
+        const double consistency = std::clamp(net / travelled, 0.0, 1.0);
+        velocities[i] *= 0.5 + 0.5 * consistency;
+    }
+}
+
 AdaptiveSmoothing adaptive_factors(const std::vector<Pose> &poses, const Config &config,
                                    bool lower_velocity_limit) {
     const size_t count = poses.size();
@@ -110,6 +134,8 @@ AdaptiveSmoothing adaptive_factors(const std::vector<Pose> &poses, const Config 
         }
     }
     smooth_values(velocities, times, config.alpha_0_1s_ms);
+    if (config.direction_window_ms > 0)
+        attenuate_reversals(poses, config.direction_window_ms, velocities);
 
     Factors ratios(count, V3::Zero());
     const double fov_ratio = diagonal_fov_ratio(config);

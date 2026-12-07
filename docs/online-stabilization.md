@@ -21,6 +21,7 @@ cmake --build build -j 4
 | `input.imu_json` | `../data/gopro6_imu_reference.json` | 与输入画面对应的时序 IMU 样本 |
 | `stabilization.smoothing.algorithm` | `gyroflow_default` | 在线姿态平滑算法 |
 | `stabilization.smoothing.smoothness` | 0.5 | Gyroflow Default 全局平滑强度 |
+| `stabilization.smoothing.direction_window_ms` | 500 | 在已读姿态中比较净转角和累计转角。方向反复变化时降低跟随权重，持续同向转动时保留原权重。设为 0 或省略可关闭 |
 | `stabilization.smoothing.smoothness_pitch/yaw/roll` | 0.5 | `per_axis=true` 时分别控制三个轴 |
 | `stabilization.smoothing.max_smoothness_ms` | 1000 | 低速时的平滑时间常数，单位 ms |
 | `stabilization.smoothing.alpha_0_1s_ms` | 100 | 高速时的时间常数及运动权重曲线平滑常数，单位 ms |
@@ -30,7 +31,7 @@ cmake --build build -j 4
 | `stabilization.zoom` | 1.3 | 动态裁切的最大放大倍率，对应原版工程的 `max_zoom = 130`（百分比）；关闭动态裁切时为固定倍率 |
 | `stabilization.adaptive_zoom_window_ms` | 4000 | 动态裁切放宽视场的时间常数，单位 ms。设为 0 或省略时使用固定倍率 |
 | `stabilization.zoom_step_percent` | 3 | 动态裁切时每 1/30 秒放大倍率的软上限（百分比），按实际帧间隔换算。设为 0 或省略时关闭姿态让步 |
-| `stabilization.pose_response_ms` | 40 | 联合控制中保持上一帧转速的时间常数，单位 ms。设为 0 或省略时恢复原有姿态让步和裁切行为 |
+| `stabilization.pose_response_ms` | 45 | 联合控制中保持上一帧转速的时间常数，单位 ms。设为 0 或省略时恢复原有姿态让步和裁切行为 |
 | `encoding.bitrate_mbps` | 24 | H.264 目标平均码率，按 1024² 换算 |
 
 示例原片为 2704×2028、约 66 Mbps，缩至 1920×1080 后像素数量约为原来的 37.8%。按像素比例估算得到约 25 Mbps，因此采用 24 Mbps 作为清晰度与文件大小的折中起点。编码器实际输出码率会随画面复杂度变化。旧的 `gopro6_online.mp4` 是 960×540、约 10 Mbps 的测试成片，不代表当前配置。

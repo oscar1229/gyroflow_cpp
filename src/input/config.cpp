@@ -89,6 +89,8 @@ Config parse_config(const nlohmann::json &j) {
     const auto algorithm_name = algorithm.get<std::string>();
     require(algorithm_name == "gyroflow_default", "Only gyroflow_default smoothing is supported");
     c.smoothness = number(smoothing.value("smoothness", nlohmann::json(c.smoothness)));
+    c.direction_window_ms = number(smoothing.value("direction_window_ms", nlohmann::json(0)));
+    require(c.direction_window_ms >= 0, "Direction window must be non-negative");
     c.smoothness_pitch = number(smoothing.value("smoothness_pitch", nlohmann::json(c.smoothness_pitch)));
     c.smoothness_yaw = number(smoothing.value("smoothness_yaw", nlohmann::json(c.smoothness_yaw)));
     c.smoothness_roll = number(smoothing.value("smoothness_roll", nlohmann::json(c.smoothness_roll)));
