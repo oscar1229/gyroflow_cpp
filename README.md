@@ -17,6 +17,12 @@ ctest --test-dir build --output-on-failure
 
 要直接预览，在 `config/gopro6_online.json` 中设置 `"output": { "mode": "display" }`，运行同一条命令。窗口按视频时间戳播放，按 Esc 或关闭窗口可提前结束。预览只读取输入，`output.video` 可以省略。日志中的 `Decoder` 和 `Vulkan display` 给出实际使用的解码器和显示设备。H.264 预览在 SpacemiT 平台优先尝试 FFmpeg 的 `h264_stcodec`；未安装或无法打开时使用软件解码。如需对照，可设置 `processing.hardware_decode=false`。进度日志每满 30 帧显示这 30 帧的实际 FPS，包含解码、增稳和显示等待，不含初始化；不要用各增稳阶段的耗时之和推算播放帧率。
 
+### 从 SSH 启动板端预览
+
+先用同一用户登录板端 Wayland 桌面并保持会话运行。在 SSH 终端中设置示例配置的 `output.mode` 为 `display`，执行 `./build/imu_stabilizer config/gopro6_online.json`。程序会在当前用户的运行目录中查找 Wayland 套接字，窗口显示在板子连接的显示器上。
+
+如果同时运行多个 Wayland 桌面，在目标桌面的终端查看 `echo "$WAYLAND_DISPLAY"`，然后在 SSH 命令前指定对应名称，例如 `WAYLAND_DISPLAY=wayland-0 ./build/imu_stabilizer config/gopro6_online.json`。
+
 ## 配置
 
 配置使用按功能分组的 JSON 对象。旧的扁平格式不再接受。
