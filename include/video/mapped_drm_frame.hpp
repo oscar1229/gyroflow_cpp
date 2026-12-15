@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef MAPPED_DRM_FRAME_HPP
+#define MAPPED_DRM_FRAME_HPP
 
 extern "C" {
 #include <libavutil/frame.h>
@@ -43,7 +44,7 @@ public:
             throw std::runtime_error("Not a DRM video frame");
         const auto &d = *reinterpret_cast<const AVDRMFrameDescriptor *>(src.data[0]);
         const auto &l = d.layers[0];
-        constexpr uint32_t nv12 = MKTAG('N','V','1','2'), yu12 = MKTAG('Y','U','1','2');
+        constexpr uint32_t nv12 = MKTAG('N', 'V', '1', '2'), yu12 = MKTAG('Y', 'U', '1', '2');
         if (d.nb_layers != 1 || d.nb_objects < 1 || d.nb_objects > AV_DRM_MAX_PLANES ||
             !((l.format == nv12 && l.nb_planes == 2) || (l.format == yu12 && l.nb_planes == 3)))
             throw std::runtime_error("Unsupported DRM plane layout; use processing.zero_copy=false");
@@ -79,3 +80,5 @@ public:
     const AVFrame &view() const { return view_; }
 };
 } // namespace eis
+
+#endif  // MAPPED_DRM_FRAME_HPP

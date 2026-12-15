@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef IMU_JSON_HPP
+#define IMU_JSON_HPP
 
 #include <Eigen/Core>
-#include <filesystem>
+#include <filesystem>  // NOLINT(build/c++17) Required by the C++17 path API.
 #include <fstream>
 #include <optional>
 
@@ -27,3 +28,5 @@ private:
 };
 
 } // namespace eis
+
+#endif  // IMU_JSON_HPP

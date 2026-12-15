@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef CONFIG_HPP
+#define CONFIG_HPP
 
 #include <Eigen/Core>
 #include <array>
-#include <filesystem>
+#include <filesystem>  // NOLINT(build/c++17) Required by the C++17 path API.
 #include <vector>
 
 namespace eis {
@@ -55,3 +56,5 @@ struct RunConfig {
 RunConfig load_run_config(const std::filesystem::path &path);
 
 } // namespace eis
+
+#endif  // CONFIG_HPP

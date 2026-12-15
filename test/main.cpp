@@ -23,12 +23,12 @@ int main(int argc, char **argv) {
             if (std::filesystem::exists(output))
                 throw std::runtime_error("Refusing to overwrite: " + output.string());
             std::cerr << "Output: " << output << ", target bitrate: "
-                      << config.bitrate_mbps * 1024 * 1024 / 1e6 << " Mbps\n";
+                        << config.bitrate_mbps * 1024 * 1024 / 1e6 << " Mbps\n";
         }
         std::cerr << "Resolution: " << config.output_width << 'x' << config.output_height
-                  << ", frame limit: " << run.frame_limit << " (0 = whole video)\n";
+                    << ", frame limit: " << run.frame_limit << " (0 = whole video)\n";
         std::cerr << "IMU: " << run.imu_json << "\nNominal input rates: " << config.fps
-                  << " fps, " << config.imu_hz << " Hz; lookahead: " << config.delay_ms << " ms\n";
+                    << " fps, " << config.imu_hz << " Hz; lookahead: " << config.delay_ms << " ms\n";
 
         const auto result = eis::render_yuv(run);
         const auto end = std::chrono::steady_clock::now();
@@ -36,9 +36,9 @@ int main(int argc, char **argv) {
         if (frames > 0 && run.profile_stabilization) {
             using Ms = std::chrono::duration<double, std::milli>;
             std::cerr << std::fixed << std::setprecision(3)
-                      << "Run wall time: init " << Ms(result.loop_start - start).count()
-                      << " ms + processing " << Ms(result.loop_end - result.loop_start).count()
-                      << " ms + reporting/teardown " << Ms(end - result.loop_end).count() << " ms\n";
+                        << "Run wall time: init " << Ms(result.loop_start - start).count()
+                        << " ms + processing " << Ms(result.loop_end - result.loop_start).count()
+                        << " ms + reporting/teardown " << Ms(end - result.loop_end).count() << " ms\n";
         }
         return 0;
     } catch (const std::exception &error) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef VIDEO_HPP
+#define VIDEO_HPP
 
 #include "input/config.hpp"
 #include <chrono>
@@ -13,3 +14,5 @@ struct RunResult {
 RunResult render_yuv(const RunConfig &run);
 
 } // namespace eis
+
+#endif  // VIDEO_HPP

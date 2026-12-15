@@ -131,7 +131,7 @@ Config parse_config(const nlohmann::json &j) {
         if (!c.offsets.empty()) {
             const auto &prev = c.offsets.back();
             require(next.imu_time_ms > prev.imu_time_ms && next.imu_time_ms + next.video_minus_imu_ms >
-                                                               prev.imu_time_ms + prev.video_minus_imu_ms,
+                                                                prev.imu_time_ms + prev.video_minus_imu_ms,
                     "Offset anchors must increase on both timelines");
         }
         c.offsets.push_back(next);

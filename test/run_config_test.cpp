@@ -43,21 +43,21 @@ int main(int argc, char **argv) {
         write();
         auto run = eis::load_run_config(scratch);
         check(run.input_video == (base / "../input video.mp4").lexically_normal(),
-              "Input path must be relative to the config directory");
+                "Input path must be relative to the config directory");
         check(run.imu_json == (base / "../data/gopro6_imu_reference.json").lexically_normal(),
-              "IMU path must be relative to the config directory");
+                "IMU path must be relative to the config directory");
         check(run.output_video == (base / "results/output.mp4").lexically_normal(),
-              "Output path must be relative to the config directory");
+                "Output path must be relative to the config directory");
         check(run.frame_limit == 10, "Frame limit was ignored");
         check(run.render_mode == eis::RenderMode::Video, "Video mode was ignored");
         check(run.processing.smoothness == 0.5 && run.processing.max_smoothness_ms == 1000 &&
-                  run.processing.alpha_0_1s_ms == 100,
-              "Gyroflow parameters were not read");
+                    run.processing.alpha_0_1s_ms == 100,
+                "Gyroflow parameters were not read");
         check(run.processing.offsets.size() == 7 && run.processing.offsets.front().imu_time_ms == -1000,
-              "Millisecond synchronization anchors were not read");
+                "Millisecond synchronization anchors were not read");
         check(run.processing.gyro_bias_rad_s.isZero(0), "IMU calibration group was ignored");
         check(run.processing.output_width == 1920 && run.processing.output_height == 1080,
-              "Output resolution was ignored");
+                "Output resolution was ignored");
 
         json["input"]["video"] = (base / "absolute.mp4").string();
         json["processing"].erase("frame_limit");
@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
         write();
         run = eis::load_run_config(scratch);
         check(run.render_mode == eis::RenderMode::Display && run.output_video.empty(),
-              "Display mode must not require an output video path");
+                "Display mode must not require an output video path");
         check(!run.zero_copy, "zero_copy override ignored");
         check(!run.hardware_decode, "Software decode override was ignored");
         check(run.profile_stabilization, "Profiling option was ignored");

@@ -95,7 +95,7 @@ struct VideoWriter {
         if (!encoder)
             throw std::bad_alloc();
         open_h264_encoder(encoder, decoder, rate, c.output_width, c.output_height, c.bitrate_mbps,
-                          output->oformat->flags & AVFMT_GLOBALHEADER);
+                            output->oformat->flags & AVFMT_GLOBALHEADER);
 
         out = avformat_new_stream(output, nullptr);
         if (!out)
@@ -132,7 +132,7 @@ struct VideoWriter {
     }
 
     void write(const Config &c, const AVFrame &input, const std::vector<Eigen::Matrix3d> &rows,
-               double fov, int index, StageTimes *times) {
+                double fov, int index, StageTimes *times) {
         checked(av_frame_make_writable(frame), "Prepare output buffer");
         {
             StageTimer timer(times, Stage::Map);
@@ -142,9 +142,9 @@ struct VideoWriter {
             StageTimer timer(times, Stage::Sampling);
             int div = plane ? 2 : 1;
             cv::Mat source(c.input_height / div, c.input_width / div, CV_8U, input.data[plane],
-                           input.linesize[plane]);
+                            input.linesize[plane]);
             cv::Mat target(c.output_height / div, c.output_width / div, CV_8U, frame->data[plane],
-                           frame->linesize[plane]);
+                            frame->linesize[plane]);
             cv::Mat x, y;
             if (plane) {
                 x.create(c.output_height / 2, c.output_width / 2, CV_32F);
@@ -183,7 +183,7 @@ struct VideoWriter {
         temporary.clear();
 
         std::cerr << "Saved " << path << ": " << frames << " frames, out-of-image pixels "
-                  << 100.0 * invalid / pixels << "%\n";
+                    << 100.0 * invalid / pixels << "%\n";
     }
 };
 } // namespace
@@ -289,7 +289,7 @@ RunResult render_yuv(const RunConfig &run) {
             throw std::runtime_error("Decoded frame size differs from calibration");
         if (r.source->format != AV_PIX_FMT_YUV420P && r.source->format != AV_PIX_FMT_YUVJ420P &&
             !(run.render_mode == RenderMode::Display && (r.source->format == AV_PIX_FMT_NV12 ||
-                                                      (use_drm && r.source->format == AV_PIX_FMT_DRM_PRIME))))
+                                                        (use_drm && r.source->format == AV_PIX_FMT_DRM_PRIME))))
             throw std::runtime_error("Unsupported decoded pixel format " + std::to_string(r.source->format));
         StageTimes frame_times;
         auto *times = run.profile_stabilization ? &frame_times : nullptr; // 计时
@@ -428,11 +428,11 @@ RunResult render_yuv(const RunConfig &run) {
         std::cerr << "WARNING: " << held << " frames overlap missing IMU coverage; endpoints held.\n";
     if (c.optical_correction)
         std::cerr << "Optical correction: " << optical_applied << " frames corrected, "
-                  << frames - optical_applied << " frames used IMU only.\n";
+                    << frames - optical_applied << " frames used IMU only.\n";
     std::cerr << "Video only; audio omitted.\n";
     if (run.profile_stabilization)
         totals.report(std::cerr, frames, c.optical_correction, run.render_mode == RenderMode::Display,
-                      gpu_timed_frames, wall_seconds * 1000);
+                        gpu_timed_frames, wall_seconds * 1000);
     return {frames, loop_start, loop_end};
 }
 } // namespace eis

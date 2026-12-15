@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef ONLINE_STABILIZER_HPP
+#define ONLINE_STABILIZER_HPP
 
 #include "input/config.hpp"
 #include "input/imu_json.hpp"
@@ -29,3 +30,5 @@ private:
 };
 
 } // namespace eis
+
+#endif  // ONLINE_STABILIZER_HPP

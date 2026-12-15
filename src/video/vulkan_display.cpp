@@ -28,7 +28,7 @@ extern "C" {
 #ifdef __linux__
 #include "video/mapped_drm_frame.hpp"
 #include <cerrno>
-#include <filesystem>
+#include <filesystem>  // NOLINT(build/c++17) Required by the C++17 path API.
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/stat.h>
@@ -149,7 +149,7 @@ bool enable_dma_buf(vk::PhysicalDevice gpu, std::vector<const char *> &extension
 }
 
 Buffer import_dma_buf(vk::PhysicalDevice gpu, vk::Device device,
-                      const AVDRMObjectDescriptor &object, vk::DeviceSize size) {
+                        const AVDRMObjectDescriptor &object, vk::DeviceSize size) {
     Buffer b;
     struct stat st{};
     if (!size || size > gpu.getProperties().limits.maxStorageBufferRange ||
@@ -285,7 +285,7 @@ struct VulkanDisplay::Impl {
     bool prepare_swapchain();
     bool events();
     bool draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double fov, double pts_ms,
-              RemapTiming &timing, StageTimes *times);
+                RemapTiming &timing, StageTimes *times);
     void record(uint32_t index);
     void upload(const AVFrame &frame, StageTimes *times);
     void bind_source();
@@ -312,14 +312,14 @@ void VulkanDisplay::Impl::select_device() {
         auto queues = candidate.getQueueFamilyProperties();
         auto type = candidate.getProperties().deviceType;
         int rank = type == vk::PhysicalDeviceType::eDiscreteGpu ? 3 :
-                   type == vk::PhysicalDeviceType::eIntegratedGpu ? 2 : 1;
+                    type == vk::PhysicalDeviceType::eIntegratedGpu ? 2 : 1;
         if (rank <= best)
             continue;
         for (uint32_t i = 0; i < queues.size(); ++i) {
             if ((queues[i].queueFlags & vk::QueueFlagBits::eCompute) &&
                 candidate.getSurfaceSupportKHR(i, *surface) &&
                 (candidate.getSurfaceCapabilitiesKHR(*surface).supportedUsageFlags &
-                 vk::ImageUsageFlagBits::eTransferDst)) {
+                vk::ImageUsageFlagBits::eTransferDst)) {
                 gpu = candidate;
                 family = i;
                 best = rank;
@@ -370,7 +370,7 @@ void VulkanDisplay::Impl::init_planes(int w, int h) {
         const auto mem = gpu.getMemoryProperties();
         uint32_t t = 0;
         while (t < mem.memoryTypeCount && (!(req.memoryTypeBits & (1u << t)) ||
-               !(mem.memoryTypes[t].propertyFlags & Memory::eDeviceLocal))) ++t;
+                !(mem.memoryTypes[t].propertyFlags & Memory::eDeviceLocal))) ++t;
         if (t == mem.memoryTypeCount) return;
         p.memory = device->allocateMemoryUnique({req.size, t});
         device->bindImageMemory(*p.image, *p.memory, 0);
@@ -402,8 +402,8 @@ void VulkanDisplay::Impl::copy_planes(vk::CommandBuffer cb) {
 
 void VulkanDisplay::Impl::init(const Config &c, bool profile) {
     window.reset(SDL_CreateWindow("Gyroflow - Vulkan", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                  c.output_width, c.output_height,
-                                  SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI));
+                                    c.output_width, c.output_height,
+                                    SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI));
     if (!window)
         throw std::runtime_error(std::string("Create Vulkan window: ") + SDL_GetError());
     unsigned count = 0;
@@ -510,15 +510,15 @@ void VulkanDisplay::Impl::init(const Config &c, bool profile) {
     auto host = Memory::eHostVisible | Memory::eHostCoherent;
     chroma_offset = (size_t(c.input_width) * c.input_height + 3) & ~vk::DeviceSize(3);
     size_t bytes = chroma_offset +
-                   2 * size_t((c.input_width + 1) / 2) * ((c.input_height + 1) / 2);
+                    2 * size_t((c.input_width + 1) / 2) * ((c.input_height + 1) / 2);
     source = buffer((bytes + 3) / 4 * 4, Usage::eStorageBuffer | Usage::eTransferSrc, host);
     rotations = buffer(c.input_height * 12 * sizeof(float), Usage::eStorageBuffer, host);
     source_bytes = static_cast<uint8_t *>(device->mapMemory(*source.memory, 0, VK_WHOLE_SIZE));
     row_data = static_cast<float *>(device->mapMemory(*rotations.memory, 0, VK_WHOLE_SIZE));
 
     params = {{c.input_width, c.input_height}, {}, {float(c.output_width), float(c.output_height)},
-              float(virtual_height(c)), 1.0f, {float(c.fx), float(c.fy), float(c.cx), float(c.cy)},
-              {}, float(c.field_limit), 0, 0, 0, {}, 0};
+                float(virtual_height(c)), 1.0f, {float(c.fx), float(c.fy), float(c.cx), float(c.cy)},
+                {}, float(c.field_limit), 0, 0, 0, {}, 0};
     std::copy(c.distortion.begin(), c.distortion.end(), params.distortion);
 }
 
@@ -571,7 +571,7 @@ bool VulkanDisplay::Impl::prepare_swapchain() {
     auto formats = gpu.getSurfaceFormatsKHR(*surface);
     auto format = std::find_if(formats.begin(), formats.end(), [](auto f) {
         return f.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear &&
-               (is_bgra(f.format) || f.format == vk::Format::eR8G8B8A8Unorm || f.format == vk::Format::eR8G8B8A8Srgb);
+                (is_bgra(f.format) || f.format == vk::Format::eR8G8B8A8Unorm || f.format == vk::Format::eR8G8B8A8Srgb);
     });
     direct = false;
     const char *force_copy = std::getenv("EIS_FORCE_SWAPCHAIN_COPY");
@@ -628,7 +628,7 @@ bool VulkanDisplay::Impl::prepare_swapchain() {
         }
     }
     std::cerr << "Vulkan swapchain: " << (direct ? "direct storage" : "buffer copy") << " ("
-              << vk::to_string(format->format) << ")\n";
+                << vk::to_string(format->format) << ")\n";
     rendered.clear();
     for (size_t i = 0; i < images.size(); ++i)
         rendered.push_back(device->createSemaphoreUnique({}));
@@ -640,10 +640,10 @@ bool VulkanDisplay::Impl::prepare_swapchain() {
     if (warp_cmd) {
         sampled_yuv.handle.reset();
         sampled_yuv = buffer(size_t(extent.width) * extent.height * 4 * sizeof(float),
-                             Usage::eStorageBuffer, Memory::eDeviceLocal);
+                            Usage::eStorageBuffer, Memory::eDeviceLocal);
     }
     std::array<vk::Buffer, 4> buffers{*source.handle, *rotations.handle, *pixels.handle,
-                                      warp_cmd ? *sampled_yuv.handle : *pixels.handle};
+                                        warp_cmd ? *sampled_yuv.handle : *pixels.handle};
     for (uint32_t i = 1; i < buffers.size(); ++i) {
         vk::DescriptorBufferInfo desc(buffers[i], 0, VK_WHOLE_SIZE);
         vk::WriteDescriptorSet write(set, i, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &desc);
@@ -671,11 +671,11 @@ bool VulkanDisplay::Impl::import_atlas(const AVDRMObjectDescriptor &obj, vk::Dev
     PlaneImage im;
     try {
         vk::ExternalMemoryImageCreateInfo external(dma_handle);
-        vk::ImageCreateInfo ci({}, vk::ImageType::e2D, vk::Format::eR8G8B8A8Unorm, {1024,height,1}, 1,1,
+        vk::ImageCreateInfo ci({}, vk::ImageType::e2D, vk::Format::eR8G8B8A8Unorm, {1024, height, 1}, 1, 1,
             vk::SampleCountFlagBits::e1, vk::ImageTiling::eLinear, vk::ImageUsageFlagBits::eSampled);
         ci.setPNext(&external).setInitialLayout(vk::ImageLayout::ePreinitialized);
         im.image = device->createImageUnique(ci);
-        const auto l = device->getImageSubresourceLayout(*im.image, {vk::ImageAspectFlagBits::eColor,0,0});
+        const auto l = device->getImageSubresourceLayout(*im.image, {vk::ImageAspectFlagBits::eColor, 0, 0});
         const auto req = device->getImageMemoryRequirements(*im.image);
         const uint32_t bits = req.memoryTypeBits & props.memoryTypeBits;
         if (!bits || l.rowPitch != 4096 || l.offset != 0 || req.size > uint64_t(st.st_size)) return false;
@@ -687,12 +687,12 @@ bool VulkanDisplay::Impl::import_atlas(const AVDRMObjectDescriptor &obj, vk::Dev
         catch (...) { close(fd); throw; }
         device->bindImageMemory(*im.image, *im.memory, 0);
         im.view = device->createImageViewUnique({{}, *im.image, vk::ImageViewType::e2D, ci.format, {},
-            {vk::ImageAspectFlagBits::eColor,0,1,0,1}});
+            {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}});
     } catch (const vk::DeviceLostError &) { throw; }
-      catch (const vk::SystemError &) { return false; }
+        catch (const vk::SystemError &) { return false; }
     atlas = std::move(im);
     vk::DescriptorImageInfo desc(*atlas_sampler, *atlas.view, vk::ImageLayout::eShaderReadOnlyOptimal);
-    device->updateDescriptorSets(vk::WriteDescriptorSet(set,6,0,1,vk::DescriptorType::eCombinedImageSampler,&desc), {});
+    device->updateDescriptorSets(vk::WriteDescriptorSet(set, 6, 0, 1, vk::DescriptorType::eCombinedImageSampler, &desc), {});
     return true;
 }
 #endif
@@ -729,7 +729,7 @@ void VulkanDisplay::Impl::record(uint32_t index) {
                 *atlas.image, {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
             if (acquire) b.setDstAccessMask(Access::eShaderRead); else b.setSrcAccessMask(Access::eShaderRead);
             cb.pipelineBarrier(acquire ? Stage::eTopOfPipe : Stage::eComputeShader,
-                               acquire ? Stage::eComputeShader : Stage::eBottomOfPipe, {}, {}, {}, b);
+                                acquire ? Stage::eComputeShader : Stage::eBottomOfPipe, {}, {}, {}, b);
             return;
         }
         if (!imported.handle) return;
@@ -738,7 +738,7 @@ void VulkanDisplay::Impl::record(uint32_t index) {
             acquire ? VK_QUEUE_FAMILY_FOREIGN_EXT : family, acquire ? family : VK_QUEUE_FAMILY_FOREIGN_EXT,
             *imported.handle, 0, VK_WHOLE_SIZE);
         cb.pipelineBarrier(acquire ? Stage::eTopOfPipe : Stage::eComputeShader,
-                           acquire ? Stage::eComputeShader : Stage::eBottomOfPipe, {}, {}, b, {});
+                            acquire ? Stage::eComputeShader : Stage::eBottomOfPipe, {}, {}, b, {});
     };
     const uint32_t groups_x = (params.surface_size[0] + 15) / 16;
     const uint32_t groups_y = (params.surface_size[1] + 15) / 16;
@@ -776,7 +776,7 @@ void VulkanDisplay::Impl::record(uint32_t index) {
         cmd.dispatch(groups_x, groups_y, 1);
         if (!warp_cmd) ownership(cmd, false);
         image.setOldLayout(Layout::eGeneral).setNewLayout(Layout::ePresentSrcKHR)
-             .setSrcAccessMask(Access::eShaderWrite).setDstAccessMask({});
+            .setSrcAccessMask(Access::eShaderWrite).setDstAccessMask({});
         cmd.pipelineBarrier(Stage::eComputeShader, Stage::eBottomOfPipe, {}, {}, {}, image);
         cmd.end();
         return;
@@ -786,7 +786,7 @@ void VulkanDisplay::Impl::record(uint32_t index) {
 
     vk::ImageSubresourceRange range(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
     vk::ImageMemoryBarrier image({}, Access::eTransferWrite, Layout::eUndefined, Layout::eTransferDstOptimal,
-                                 VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, images[index], range);
+                                VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, images[index], range);
     vk::MemoryBarrier computed(Access::eShaderWrite, Access::eTransferRead);
     cmd.pipelineBarrier(Stage::eComputeShader, Stage::eTransfer, {}, computed, {}, image);
     vk::BufferImageCopy copy;
@@ -794,7 +794,7 @@ void VulkanDisplay::Impl::record(uint32_t index) {
     copy.imageExtent = vk::Extent3D(params.surface_size[0], params.surface_size[1], 1);
     cmd.copyBufferToImage(*pixels.handle, images[index], Layout::eTransferDstOptimal, copy);
     image.setSrcAccessMask(Access::eTransferWrite).setDstAccessMask({})
-         .setOldLayout(Layout::eTransferDstOptimal).setNewLayout(Layout::ePresentSrcKHR);
+        .setOldLayout(Layout::eTransferDstOptimal).setNewLayout(Layout::ePresentSrcKHR);
     cmd.pipelineBarrier(Stage::eTransfer, Stage::eBottomOfPipe, {}, {}, {}, image);
     cmd.end();
 }
@@ -834,7 +834,7 @@ void VulkanDisplay::Impl::upload(const AVFrame &frame, StageTimes *times) {
 }
 
 bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Matrix3d> &rows, double fov, double pts_ms,
-                               RemapTiming &timing, StageTimes *times) {
+                                RemapTiming &timing, StageTimes *times) {
     timing = {};
     if (frame.width != params.input_size[0] || frame.height != params.input_size[1] ||
         rows.empty() || rows.size() > size_t(frame.height))
@@ -900,7 +900,7 @@ bool VulkanDisplay::Impl::draw(const AVFrame &frame, const std::vector<Eigen::Ma
         params.fov = float(fov);
         params.full_range = frame.color_range == AVCOL_RANGE_JPEG || frame.format == AV_PIX_FMT_YUVJ420P;
         bool hd = frame.colorspace == AVCOL_SPC_BT709 ||
-                  (frame.colorspace == AVCOL_SPC_UNSPECIFIED && frame.height >= 720); // 设置系数
+                    (frame.colorspace == AVCOL_SPC_UNSPECIFIED && frame.height >= 720); // 设置系数
         params.kr_kb[0] = hd ? 0.2126f : 0.299f;
         params.kr_kb[1] = hd ? 0.0722f : 0.114f;
         if (frame.colorspace == AVCOL_SPC_BT2020_NCL) {

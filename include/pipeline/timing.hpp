@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef TIMING_HPP
+#define TIMING_HPP
 
 #include <array>
 #include <chrono>
@@ -54,3 +55,5 @@ decltype(auto) timed(StageTimes *times, Stage stage, F &&call) {
 }
 
 } // namespace eis
+
+#endif  // TIMING_HPP

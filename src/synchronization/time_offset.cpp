@@ -10,7 +10,7 @@ double motion_time(const Config &c, double video_ms) {
 
     auto video_time = [](const Offset &o) { return o.imu_time_ms + o.video_minus_imu_ms; };
     auto hi = std::lower_bound(c.offsets.begin(), c.offsets.end(), video_ms,
-                               [&](const Offset &o, double t) { return video_time(o) < t; });
+                                [&](const Offset &o, double t) { return video_time(o) < t; });
 
     // shortcut: endpoint offsets are held constant; add a clock model for longer recordings.
     if (hi == c.offsets.begin())

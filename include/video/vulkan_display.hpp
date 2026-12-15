@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef VULKAN_DISPLAY_HPP
+#define VULKAN_DISPLAY_HPP
 
 #include "input/config.hpp"
 #include <memory>
@@ -25,7 +26,7 @@ public:
     bool supports_dma_buf() const;
     bool is_open();
     bool present(const AVFrame &source, const std::vector<Eigen::Matrix3d> &rows, double fov, double pts_ms,
-                 RemapTiming &timing, StageTimes *times);
+                RemapTiming &timing, StageTimes *times);
 
 private:
     struct Impl;
@@ -33,3 +34,5 @@ private:
 };
 
 } // namespace eis
+
+#endif  // VULKAN_DISPLAY_HPP

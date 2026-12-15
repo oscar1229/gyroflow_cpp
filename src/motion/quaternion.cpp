@@ -31,7 +31,7 @@ Eigen::Quaterniond orientation_at(const std::vector<Pose> &poses, double time_ms
         throw std::runtime_error("Empty pose track");
 
     auto hi = std::lower_bound(poses.begin(), poses.end(), time_ms,
-                               [](const Pose &p, double t) { return p.time_ms < t; });
+                                [](const Pose &p, double t) { return p.time_ms < t; });
     if (hi == poses.begin())
         return hi->rotation;
     if (hi == poses.end())

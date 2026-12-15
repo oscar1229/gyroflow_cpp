@@ -15,7 +15,7 @@ void check(bool condition, const char *message) {
 
 eis::Pose yaw(double time_ms, double degrees) {
     return {time_ms, Eigen::Quaterniond(Eigen::AngleAxisd(degrees * pi / 180.0,
-                                                          Eigen::Vector3d::UnitY()))};
+                                                            Eigen::Vector3d::UnitY()))};
 }
 
 eis::Config config() {
@@ -41,7 +41,7 @@ void stationary_pose_stays_stationary() {
     check(result.size() == poses.size(), "Smoothing changed the pose count");
     for (const auto &pose : result)
         check(pose.rotation.angularDistance(poses.front().rotation) < 1e-10,
-              "A stationary orientation drifted during smoothing");
+                "A stationary orientation drifted during smoothing");
 }
 
 void irregular_timestamps_remain_finite_and_ordered() {
@@ -103,7 +103,7 @@ void high_speed_motion_gets_faster_response() {
         fast_smoothed[fast_after_turn].rotation.angularDistance(fast_turn[fast_after_turn].rotation);
     if (!(fast_error < slow_error))
         throw std::runtime_error("Adaptive response errors, fast=" + std::to_string(fast_error) +
-                                 ", slow=" + std::to_string(slow_error));
+                                ", slow=" + std::to_string(slow_error));
 }
 
 void direction_window_reduces_sway_and_preserves_pan() {
@@ -124,7 +124,7 @@ void direction_window_reduces_sway_and_preserves_pan() {
     double old_energy = 0, new_energy = 0;
     for (size_t i = 200; i < 600; ++i) {
         check(original_pan[i].rotation.angularDistance(filtered_pan[i].rotation) < 1e-8,
-              "Direction window attenuated a constant-rate pan");
+                "Direction window attenuated a constant-rate pan");
         old_energy += std::pow(original_sway[i].rotation.angularDistance(Eigen::Quaterniond::Identity()), 2);
         new_energy += std::pow(filtered_sway[i].rotation.angularDistance(Eigen::Quaterniond::Identity()), 2);
     }

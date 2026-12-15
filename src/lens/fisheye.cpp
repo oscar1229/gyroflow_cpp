@@ -10,7 +10,7 @@ namespace {
 double distorted_angle(const Config &c, double theta) {
     double t2 = theta * theta;
     return theta *
-           (1 + t2 * (c.distortion[0] + t2 * (c.distortion[1] + t2 * (c.distortion[2] + t2 * c.distortion[3]))));
+            (1 + t2 * (c.distortion[0] + t2 * (c.distortion[1] + t2 * (c.distortion[2] + t2 * c.distortion[3]))));
 }
 
 } // namespace

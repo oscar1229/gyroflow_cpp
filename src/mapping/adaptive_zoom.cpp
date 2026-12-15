@@ -13,7 +13,7 @@ namespace {
 // Gyroflow's max_zoom_out_fov, specialized for rectilinear output and an OpenCV fisheye.
 double widest_fov(const Config &c) {
     const double corner = std::hypot(std::max(c.cx, c.input_width - c.cx) / c.fx,
-                                     std::max(c.cy, c.input_height - c.cy) / c.fy);
+                                    std::max(c.cy, c.input_height - c.cy) / c.fy);
     const auto &k = c.distortion;
     const double max_angle = std::min(c.field_limit, std::acos(-1.0) / 2 - 1e-5);
     double best = 0, least_stretch = INFINITY, fallback = 0;
@@ -100,7 +100,7 @@ double AdaptiveZoom::update_with_pose(std::vector<Eigen::Matrix3d> &rows, double
 }
 
 double AdaptiveZoom::update_with_pose(std::vector<Eigen::Matrix3d> &rows, double time_ms,
-                                      const Eigen::Quaterniond &target, const std::vector<Pose> &poses) {
+                                        const Eigen::Quaterniond &target, const std::vector<Pose> &poses) {
     if (config_.pose_response_ms == 0 || config_.zoom_step_percent == 0 || config_.adaptive_zoom_window_ms == 0 ||
         poses.empty())
         return update_with_pose(rows, time_ms);
@@ -141,7 +141,7 @@ double AdaptiveZoom::update_with_pose(std::vector<Eigen::Matrix3d> &rows, double
 }
 
 double AdaptiveZoom::apply_pose_constraint(std::vector<Eigen::Matrix3d> &rows, double time_ms,
-                                           const Eigen::Quaterniond *target) {
+                                            const Eigen::Quaterniond *target) {
     const double dt = time_ms - previous_ms_;
     if (fast_fov_ == 0 || config_.zoom_step_percent == 0 || config_.adaptive_zoom_window_ms == 0 || dt <= 0) {
         if (target)

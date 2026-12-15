@@ -35,7 +35,7 @@ int main() {
         const Eigen::Quaterniond expected =
             pose * Eigen::Quaterniond(Eigen::AngleAxisd(CV_PI / 180, Eigen::Vector3d::UnitZ()));
         check(adjusted && adjusted->angularDistance(expected) < 0.0015,
-              "Optical correction did not compensate the known image rotation");
+                "Optical correction did not compensate the known image rotation");
 
         const cv::Mat blank(first.size(), CV_8U, cv::Scalar(0));
         check(!correction.update(blank, pose, pose), "Optical correction accepted a blank frame");

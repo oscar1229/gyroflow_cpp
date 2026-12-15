@@ -620,7 +620,7 @@ public:
      * @param magTs sampling time of the magnetometer measurements in seconds (the value of `gyrTs` is used if set to -1)
      *
      */
-    VQF(vqf_real_t gyrTs, vqf_real_t accTs=-1.0, vqf_real_t magTs=-1.0);
+    explicit VQF(vqf_real_t gyrTs, vqf_real_t accTs = -1.0, vqf_real_t magTs = -1.0);
     /**
      * @brief Initializes the object with custom parameters.
      *
@@ -638,7 +638,7 @@ public:
      * @param accTs sampling time of the accelerometer measurements in seconds (the value of `gyrTs` is used if set to -1)
      * @param magTs sampling time of the magnetometer measurements in seconds (the value of `gyrTs` is used if set to -1)
      */
-    VQF(const VQFParams& params, vqf_real_t gyrTs, vqf_real_t accTs=-1.0, vqf_real_t magTs=-1.0);
+    VQF(const VQFParams& params, vqf_real_t gyrTs, vqf_real_t accTs = -1.0, vqf_real_t magTs = -1.0);
 
     /**
      * @brief Performs gyroscope update step.
@@ -720,8 +720,8 @@ public:
      * @param outMagDist output buffer for the magnetic disturbance state (N elements, can be a null pointer)
      */
     void updateBatch(const vqf_real_t gyr[], const vqf_real_t acc[], const vqf_real_t mag[], size_t N,
-                     vqf_real_t out6D[], vqf_real_t out9D[], vqf_real_t outDelta[], vqf_real_t outBias[],
-                     vqf_real_t outBiasSigma[], bool outRest[], bool outMagDist[]);
+                    vqf_real_t out6D[], vqf_real_t out9D[], vqf_real_t outDelta[], vqf_real_t outBias[],
+                    vqf_real_t outBiasSigma[], bool outRest[], bool outMagDist[]);
 
     /**
      * @brief Returns the angular velocity strapdown integration quaternion
@@ -771,7 +771,7 @@ public:
      * @param sigma standard deviation of the estimation uncertainty (rad/s) - set to -1 (default) in order to not
      *        change the estimation covariance matrix
      */
-    void setBiasEstimate(vqf_real_t bias[3], vqf_real_t sigma=-1.0);
+    void setBiasEstimate(vqf_real_t bias[3], vqf_real_t sigma = -1.0);
     /**
      * @brief Returns true if rest was detected.
      */
@@ -969,8 +969,8 @@ public:
      * @param state filter state (array of size N*2, will be modified)
      */
     static void filterAdaptStateForCoeffChange(vqf_real_t last_y[], size_t N, const double b_old[3],
-                                               const double a_old[2], const double b_new[3],
-                                               const double a_new[2], double state[]);
+                                                const double a_old[2], const double b_new[3],
+                                                const double a_new[2], double state[]);
     /**
      * @brief Performs a filter step for a scalar value.
      * @param x input value
@@ -997,7 +997,7 @@ public:
      * @param out output array for filtered values (size N)
      */
     static void filterVec(const vqf_real_t x[], size_t N, vqf_real_t tau, vqf_real_t Ts, const double b[3],
-                          const double a[2], double state[], vqf_real_t out[]);
+                            const double a[2], double state[], vqf_real_t out[]);
 #ifndef VQF_NO_MOTION_BIAS_ESTIMATION
     /**
      * @brief Sets a 3x3 matrix to a scaled version of the identity matrix.

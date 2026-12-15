@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
             eis::OnlineStabilizer online(config);
             auto q = online.prepare_frame(video_ms, reader);
             check(online.poses().back().time_ms <= video_ms - 10 + delay + 1e-9,
-                  "The online estimator read IMU past the lookahead cutoff");
+                    "The online estimator read IMU past the lookahead cutoff");
             return q;
         };
 
@@ -50,8 +50,8 @@ int main(int argc, char **argv) {
         auto different_suffix = target(0, 0, "[15,0,0,40,0,0,9.81]]", 10, 10);
         auto unread_suffix = target(0, 0, "[15,invalid", 10, 10);
         check(baseline.angularDistance(different_suffix) == 0 &&
-                  baseline.angularDistance(unread_suffix) == 0,
-              "The online estimator used samples outside the lookahead");
+                    baseline.angularDistance(unread_suffix) == 0,
+                "The online estimator used samples outside the lookahead");
         {
             std::ofstream out(path);
             out << '[';
@@ -86,9 +86,9 @@ int main(int argc, char **argv) {
         const auto still_future = target_with_future_rate(0, 150);
         const auto moving_future = target_with_future_rate(5, 150);
         check(still_future.angularDistance(moving_future) > 0.001,
-              "Admitted future IMU motion did not affect the target orientation");
+                "Admitted future IMU motion did not affect the target orientation");
         check(still_future.angularDistance(target_with_future_rate(5, 0)) == 0,
-              "Zero lookahead used future IMU");
+                "Zero lookahead used future IMU");
 
         {
             std::ofstream out(path);
@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
             auto q = online.prepare_frame(frame * (1000.0 / 30), reader);
             if (q.angularDistance(Eigen::Quaterniond::Identity()) >= 1e-12)
                 throw std::runtime_error("Stationary attitude drift " +
-                                         std::to_string(q.angularDistance(Eigen::Quaterniond::Identity())));
+                                        std::to_string(q.angularDistance(Eigen::Quaterniond::Identity())));
             check(online.poses().size() <= 120, "Gyroflow pose history exceeded its bounded window");
             if (frame > 30)
                 check(online.poses().size() > 80, "Gyroflow smoothing discarded its configured history");

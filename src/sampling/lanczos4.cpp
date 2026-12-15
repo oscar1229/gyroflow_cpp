@@ -79,7 +79,7 @@ void remap_lanczos4(const cv::Mat &source, cv::Mat &target, const cv::Mat &x, co
                     unsigned char background) {
     CV_Assert(source.type() == CV_8UC1 && target.type() == CV_8UC1);
     CV_Assert(x.type() == CV_32FC1 && y.type() == CV_32FC1 && x.size() == y.size() &&
-              x.size() == target.size());
+                x.size() == target.size());
 
     cv::parallel_for_(cv::Range(0, target.rows), [&](const cv::Range &rows) {
         for (int row = rows.start; row < rows.end; ++row) {

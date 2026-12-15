@@ -77,7 +77,7 @@ void VQF::updateGyr(const vqf_real_t gyr[3])
     // rest detection
     if (params.restBiasEstEnabled || params.magDistRejectionEnabled) {
         filterVec(gyr, 3, params.restFilterTau, coeffs.gyrTs, coeffs.restGyrLpB, coeffs.restGyrLpA,
-                  state.restGyrLpState, state.restLastGyrLp); // 低通滤波
+                    state.restGyrLpState, state.restLastGyrLp); // 低通滤波
 
         state.restLastSquaredDeviations[0] = square(gyr[0] - state.restLastGyrLp[0])
                 + square(gyr[1] - state.restLastGyrLp[1]) + square(gyr[2] - state.restLastGyrLp[2]);
@@ -116,7 +116,7 @@ void VQF::updateAcc(const vqf_real_t acc[3])
     // rest detection
     if (params.restBiasEstEnabled) {
         filterVec(acc, 3, params.restFilterTau, coeffs.accTs, coeffs.restAccLpB, coeffs.restAccLpA,
-                  state.restAccLpState, state.restLastAccLp);
+                    state.restAccLpState, state.restLastAccLp);
 
         state.restLastSquaredDeviations[1] = square(acc[0] - state.restLastAccLp[0])
                 + square(acc[1] - state.restLastAccLp[1]) + square(acc[2] - state.restLastAccLp[2]);
@@ -191,7 +191,7 @@ void VQF::updateAcc(const vqf_real_t acc[3])
         // low-pass filter R and R*b_hat
         filterVec(R, 9, params.tauAcc, coeffs.accTs, coeffs.accLpB, coeffs.accLpA, state.motionBiasEstRLpState, R);
         filterVec(biasLp, 2, params.tauAcc, coeffs.accTs, coeffs.accLpB, coeffs.accLpA, state.motionBiasEstBiasLpState,
-                  biasLp);
+                    biasLp);
 
         // set measurement error and covariance for the respective Kalman filter update
         vqf_real_t w[3];
@@ -248,7 +248,7 @@ void VQF::updateAcc(const vqf_real_t acc[3])
             // step 4: P = P - K R P
             matrix3Multiply(K, R, K); // K = K R
             matrix3Multiply(K, state.biasP, K); // K = K R P
-            for(size_t i = 0; i < 9; i++) {
+            for (size_t i = 0; i < 9; i++) {
                 state.biasP[i] -= K[i];
             }
 
@@ -307,7 +307,7 @@ void VQF::updateMag(const vqf_real_t mag[3])
 
         if (params.magCurrentTau > 0) {
             filterVec(state.magNormDip, 2, params.magCurrentTau, coeffs.magTs, coeffs.magNormDipLpB,
-                      coeffs.magNormDipLpA, state.magNormDipLpState, state.magNormDip);
+                        coeffs.magNormDipLpA, state.magNormDipLpState, state.magNormDip);
         }
 
         // magnetic disturbance detection
@@ -416,8 +416,8 @@ void VQF::update(const vqf_real_t gyr[3], const vqf_real_t acc[3], const vqf_rea
 }
 
 void VQF::updateBatch(const vqf_real_t gyr[], const vqf_real_t acc[], const vqf_real_t mag[], size_t N,
-                      vqf_real_t out6D[], vqf_real_t out9D[], vqf_real_t outDelta[], vqf_real_t outBias[],
-                      vqf_real_t outBiasSigma[], bool outRest[], bool outMagDist[])
+                        vqf_real_t out6D[], vqf_real_t out9D[], vqf_real_t outDelta[], vqf_real_t outBias[],
+                        vqf_real_t outBiasSigma[], bool outRest[], bool outMagDist[])
 {
     for (size_t i = 0; i < N; i++) {
         if (mag) {
@@ -738,7 +738,7 @@ void VQF::quatRotate(const vqf_real_t q[4], const vqf_real_t v[3], vqf_real_t ou
 vqf_real_t VQF::norm(const vqf_real_t vec[], size_t N)
 {
     vqf_real_t s = 0;
-    for(size_t i = 0; i < N; i++) {
+    for (size_t i = 0; i < N; i++) {
         s += vec[i]*vec[i];
     }
     return std::sqrt(s);
@@ -750,14 +750,14 @@ void VQF::normalize(vqf_real_t vec[], size_t N)
     if (n < EPS) {
         return;
     }
-    for(size_t i = 0; i < N; i++) {
+    for (size_t i = 0; i < N; i++) {
         vec[i] /= n;
     }
 }
 
 void VQF::clip(vqf_real_t vec[], size_t N, vqf_real_t min, vqf_real_t max)
 {
-    for(size_t i = 0; i < N; i++) {
+    for (size_t i = 0; i < N; i++) {
         if (vec[i] < min) {
             vec[i] = min;
         } else if (vec[i] > max) {
@@ -816,8 +816,8 @@ void VQF::filterInitialState(vqf_real_t x0, const double b[3], const double a[2]
 }
 
 void VQF::filterAdaptStateForCoeffChange(vqf_real_t last_y[], size_t N, const double b_old[3],
-                                         const double a_old[2], const double b_new[3],
-                                         const double a_new[2], double state[])
+                                        const double a_old[2], const double b_new[3],
+                                        const double a_new[2], double state[])
 {
     if (std::isnan(state[0])) {
         return;
@@ -841,14 +841,14 @@ vqf_real_t VQF::filterStep(vqf_real_t x, const double b[3], const double a[2], d
 void VQF::filterVec(const vqf_real_t x[], size_t N, vqf_real_t tau, vqf_real_t Ts, const double b[3],
                     const double a[2], double state[], vqf_real_t out[])
 {
-    assert(N>=2);
+    assert(N >= 2);
 
     // to avoid depending on a single sample, average the first samples (for duration tau)
     // and then use this average to calculate the filter initial state
     if (std::isnan(state[0])) { // initialization phase
         if (std::isnan(state[1])) { // first sample
             state[1] = 0; // state[1] is used to store the sample count
-            for(size_t i = 0; i < N; i++) {
+            for (size_t i = 0; i < N; i++) {
                 state[2+i] = 0; // state[2+i] is used to store the sum
             }
         }
@@ -858,8 +858,8 @@ void VQF::filterVec(const vqf_real_t x[], size_t N, vqf_real_t tau, vqf_real_t T
             out[i] = state[2+i]/state[1];
         }
         if (vqf_real_t(state[1])*Ts >= tau) {
-            for(size_t i = 0; i < N; i++) {
-               filterInitialState(out[i], b, a, state+2*i);
+            for (size_t i = 0; i < N; i++) {
+                filterInitialState(out[i], b, a, state+2*i);
             }
         }
         return;

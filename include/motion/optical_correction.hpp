@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef OPTICAL_CORRECTION_HPP
+#define OPTICAL_CORRECTION_HPP
 
 #include "input/config.hpp"
 #include <Eigen/Geometry>
@@ -15,8 +16,8 @@ public:
 
     // Poses map camera rays into the world. An empty pose breaks the frame pair.
     std::optional<Eigen::Quaterniond> update(const cv::Mat &luma,
-                                             const std::optional<Eigen::Quaterniond> &imu_pose,
-                                             const Eigen::Quaterniond &target);
+                                            const std::optional<Eigen::Quaterniond> &imu_pose,
+                                            const Eigen::Quaterniond &target);
 
 private:
     const Config &config_;
@@ -25,3 +26,5 @@ private:
 };
 
 } // namespace eis
+
+#endif  // OPTICAL_CORRECTION_HPP

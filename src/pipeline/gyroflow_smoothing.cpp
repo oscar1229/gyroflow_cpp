@@ -47,8 +47,8 @@ std::vector<Q> one_direction(const std::vector<Q> &input, const Factors &factors
             const V3 signed_euler = (current.conjugate() * input[i]).toRotationMatrix().eulerAngles(0, 1, 2);
             const V3 step = signed_euler.cwiseProduct(factors[i].cwiseMin(V3::Ones()));
             const Q adjustment = Eigen::AngleAxisd(step[0], V3::UnitX()) *
-                                 Eigen::AngleAxisd(step[1], V3::UnitY()) *
-                                 Eigen::AngleAxisd(step[2], V3::UnitZ());
+                                Eigen::AngleAxisd(step[1], V3::UnitY()) *
+                                Eigen::AngleAxisd(step[2], V3::UnitZ());
             current = (current * adjustment).normalized();
         } else {
             current = toward(current, input[i], factors[i][0]);
@@ -114,7 +114,7 @@ void attenuate_reversals(const std::vector<Pose> &poses, double window_ms, Facto
 }
 
 AdaptiveSmoothing adaptive_factors(const std::vector<Pose> &poses, const Config &config,
-                                   bool lower_velocity_limit) {
+                                    bool lower_velocity_limit) {
     const size_t count = poses.size();
     Factors velocities(count, V3::Zero());
     std::vector<double> times(count);
@@ -142,8 +142,8 @@ AdaptiveSmoothing adaptive_factors(const std::vector<Pose> &poses, const Config 
     const double pass_scale = lower_velocity_limit ? 0.5 : 1.0;
     for (size_t i = 0; i < count; ++i) {
         const V3 limits = config.per_axis
-                              ? V3(config.smoothness_pitch, config.smoothness_yaw, config.smoothness_roll)
-                              : V3::Constant(config.smoothness);
+                                ? V3(config.smoothness_pitch, config.smoothness_yaw, config.smoothness_roll)
+                                : V3::Constant(config.smoothness);
         const V3 max_velocity = (500.0 * fov_ratio * pass_scale) * limits;
         for (int axis = 0; axis < 3; ++axis)
             ratios[i][axis] = velocities[i][axis] / max_velocity[axis];
@@ -232,7 +232,7 @@ std::vector<Pose> smooth_gyroflow_default(const Config &config, const std::vecto
         for (size_t i = 0; i < poses.size(); ++i) // 遍历每个姿态、每个分量
             for (int axis = 0; axis < 3; ++axis) {
                 const double dt = i == 0 ? poses[1].time_ms - poses[0].time_ms
-                                          : poses[i].time_ms - poses[i - 1].time_ms;
+                                            : poses[i].time_ms - poses[i - 1].time_ms;
                 const double slow = weight(dt, config.max_smoothness_ms); // 慢跟随权重
                 const double fast = weight(dt, config.alpha_0_1s_ms); // 快跟随权重
                 const double amount = velocity_ratio[i][axis] * distances[i][axis];

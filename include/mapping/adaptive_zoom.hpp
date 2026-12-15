@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef ADAPTIVE_ZOOM_HPP
+#define ADAPTIVE_ZOOM_HPP
 
 #include "input/config.hpp"
 #include "motion/quaternion.hpp"
@@ -28,3 +29,5 @@ private:
 };
 
 } // namespace eis
+
+#endif  // ADAPTIVE_ZOOM_HPP

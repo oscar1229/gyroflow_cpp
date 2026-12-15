@@ -44,7 +44,7 @@ std::vector<M> rolling_shutter_matrices(const Config &c, const std::vector<Pose>
 }
 
 void make_gyroflow_map(const Config &c, const std::vector<Pose> &poses, double video_ms, const Q &target,
-                       cv::Mat &mx, cv::Mat &my) {
+                        cv::Mat &mx, cv::Mat &my) {
     make_gyroflow_map(c, rolling_shutter_matrices(c, poses, video_ms, target), mx, my);
 }
 

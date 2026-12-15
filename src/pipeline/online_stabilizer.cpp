@@ -41,7 +41,7 @@ Eigen::Quaterniond OnlineStabilizer::prepare_frame(double video_ms, ImuJsonReade
 
     // Keep one predecessor for rolling-shutter interpolation and for the forward filter state.
     auto first = std::lower_bound(poses_.begin(), poses_.end(), keep_from,
-                                  [](const Pose &pose, double time) { return pose.time_ms < time; });
+                                    [](const Pose &pose, double time) { return pose.time_ms < time; });
     if (first != poses_.begin())
         --first;
     poses_.erase(poses_.begin(), first);

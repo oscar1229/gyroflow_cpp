@@ -51,7 +51,7 @@ std::optional<ImuSample> ImuJsonReader::read_through(double cutoff_ms) {
         if (token == ']') {
             expect(previous_time_.has_value(), "sample array is empty");
             expect((file_ >> std::ws).peek() == std::char_traits<char>::eof() && !file_.bad(),
-                   "extra data after sample array");
+                    "extra data after sample array");
             ended_ = true;
             return {};
         }
@@ -70,8 +70,8 @@ std::optional<ImuSample> ImuJsonReader::read_through(double cutoff_ms) {
     auto values = nlohmann::json::parse("[" + read_field(file_, ']', 4096) + "]");
     expect(values.size() == 6, "expected [time_ms, gx, gy, gz, ax, ay, az]");
     ImuSample sample{*pending_time_,
-                     {number(values[0]), number(values[1]), number(values[2])},
-                     {number(values[3]), number(values[4]), number(values[5])}};
+                    {number(values[0]), number(values[1]), number(values[2])},
+                    {number(values[3]), number(values[4]), number(values[5])}};
     previous_time_ = pending_time_;
     pending_time_.reset();
     return sample;

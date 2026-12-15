@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#pragma once
+#ifndef QUATERNION_HPP
+#define QUATERNION_HPP
 
 #include <Eigen/Geometry>
 #include <vector>
@@ -16,3 +17,5 @@ Eigen::Quaterniond slerp(const Eigen::Quaterniond &from, const Eigen::Quaternion
 Eigen::Quaterniond orientation_at(const std::vector<Pose> &poses, double time_ms);
 
 } // namespace eis
+
+#endif  // QUATERNION_HPP
