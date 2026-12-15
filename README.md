@@ -2,9 +2,21 @@
 
 本工程只保留有限 IMU 前瞻的逐帧增稳路径。程序按 JSON 时间戳读取陀螺仪与加速度计，用在线 VQF 估计姿态，再按帧 PTS 渲染增稳画面。完整时序和代码说明见[在线处理流程](docs/online-stabilization.md)。
 
+## 下载示例视频
+
+首次运行前，在包含 `CMakeLists.txt` 的 EIS 项目根目录执行以下命令。脚本需要 `curl`、`sha256sum` 和 `flock`，可在 Ubuntu 或 Debian 上用 `sudo apt install curl coreutils util-linux` 安装。
+
+```bash
+./data/download.sh
+```
+
+脚本将 [GoPro Hero 6.MP4](https://archive.spacemit.com/spacemit-ai/model_zoo/eis/GoPro%20Hero%206.MP4)（约 269 MiB）下载到 `data/GoPro Hero 6.MP4`。配套的 `data/gopro6_imu_reference.json` 已随仓库提供，下载完成后可直接使用 `config/gopro6_online.json`。
+
+网络中断后，重新执行同一命令可从 `data/GoPro Hero 6.MP4.part` 续传。脚本在 SHA-256 校验通过后才将临时文件改为正式文件名。已有视频通过校验时会跳过下载。若校验失败，请将提示中的文件移走再重新运行脚本。
+
 ## 构建和运行
 
-在 `cpp_demo` 目录执行：
+在同一项目根目录执行以下命令。
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
